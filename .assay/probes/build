@@ -1,0 +1,35 @@
+#!/bin/sh
+# Probe: build. Builds every component with warnings as errors.
+#
+#   satisfied     everything compiled, and no warning was raised
+#   violated      the compiler refused a source file (a warning or an error)
+#   inconclusive  the build failed some other way (the toolchain, a
+#                 dependency), which says nothing about the subject
+#
+# It keeps its own build directory. With -Werror a module that warns
+# never compiles, so it is compiled again on every run and an
+# incremental build cannot hide a warning.
+#
+#   build SUBJECT OUT      (run from the package root)
+set -u
+
+subject=$1 out=$2
+report() { .assay/report build "$subject" "$@" > "$out"; exit 0; }
+
+log=$(mktemp)
+trap 'rm -f "$log"' EXIT
+
+cabal build all --enable-tests --ghc-options=-Werror \
+  --builddir=.assay/cache/build > "$log" 2>&1
+status=$?
+cat "$log"
+
+[ "$status" -eq 0 ] && report satisfied "every component builds with -Wall -Werror"
+
+# GHC reports against a source position: `src/Foo.hs:12:1: error: ...`
+if grep -qE '^[^ ]+\.hs:[0-9]+:[0-9]+: error' "$log"; then
+  where=$(grep -E '^[^ ]+\.hs:[0-9]+:[0-9]+: error' "$log" | head -n 1 | cut -d: -f1-2)
+  report violated "the compiler refused $where"
+fi
+
+report inconclusive "the build failed before the compiler judged any source file"

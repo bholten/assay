@@ -1,0 +1,25 @@
+#!/bin/sh
+# Writes one source report (assay-report/v1) to standard output.
+#
+#   report PROBE SUBJECT CLAIM SUMMARY [NAME=NUMBER]...
+#
+# CLAIM is satisfied, violated, not_applicable or inconclusive. Each
+# NAME=NUMBER becomes an observation. A probe script calls this once,
+# as the last thing it does.
+set -eu
+
+probe=$1 subject=$2 claim=$3 summary=$4
+shift 4
+
+observations='{}'
+for pair in "$@"; do
+  observations=$(jq -cn --argjson all "$observations" \
+    --arg name "${pair%%=*}" --argjson value "${pair#*=}" \
+    '$all + { ($name): $value }')
+done
+
+jq -n --arg probe "$probe" --arg subject "$subject" --arg claim "$claim" \
+  --arg summary "$summary" --argjson observations "$observations" \
+  '{ report: "assay-report/v1", probe: $probe, subject: $subject, claim: $claim }
+   + (if $observations == {} then {} else { observations: $observations } end)
+   + { summary: $summary }'

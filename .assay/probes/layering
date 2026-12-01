@@ -1,0 +1,39 @@
+#!/bin/sh
+# Probe: layering. Counts imports that cross a line this project
+# draws. It measures; the standard's rules judge.
+#
+#   core.wire_imports     Assay.Core.* importing aeson
+#   core.io_imports       Assay.Core.* importing a module that does IO
+#   core.outward_imports  Assay.Core.* importing Assay.* outside the core
+#   process.imports       anything importing System.Process
+#
+# It reads import lines and nothing else, so it misses IO reached
+# through a module it does not list, and anything hidden behind CPP.
+#
+#   layering SUBJECT OUT      (run from the package root)
+set -u
+
+subject=$1 out=$2
+
+# The modules a set of files import, one per line, repeats kept.
+imports() {
+  cat "$@" | grep -E '^import ' \
+    | sed -E 's/^import +(qualified +)?("[^"]*" +)?([A-Za-z0-9_.]+).*/\3/'
+}
+count() { grep -cE "$1" || true; }
+
+core=$(imports src/Assay/Core/*.hs)
+# shellcheck disable=SC2046
+everything=$(imports $(find src app test fixtures -name '*.hs'))
+
+wire=$(echo "$core" | count '^Data\.Aeson')
+io=$(echo "$core" | count '^(System\.|Control\.Concurrent|Control\.Exception|Data\.IORef|Debug\.Trace|Foreign|GHC\.IO|GHC\.Conc|Network)')
+outward=$(echo "$core" | grep -E '^Assay\.' | grep -cvE '^Assay\.Core\.' || true)
+process=$(echo "$everything" | count '^System\.Process')
+
+modules=$(ls src/Assay/Core/*.hs | wc -l | tr -d ' ')
+
+.assay/report layering "$subject" satisfied \
+  "read the imports of $modules core modules and of every source file" \
+  core.wire_imports="$wire" core.io_imports="$io" \
+  core.outward_imports="$outward" process.imports="$process" > "$out"

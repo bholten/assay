@@ -1,0 +1,22 @@
+{
+  "standard": "assay-standard/v1",
+  "probes": [
+    { "id": "tests",    "requirement": "must_apply", "source": { "is": "script:tests" } },
+    { "id": "build",    "requirement": "must_apply", "source": { "is": "script:build" } },
+    { "id": "layering", "requirement": "must_apply", "source": { "is": "script:layering" } },
+    { "id": "coverage", "requirement": "must_apply", "source": { "is": "script:coverage" } }
+  ],
+  "rules": [
+    { "id": "test-failed",        "probe": "tests",    "role": "terminal", "when": { "claim": "violated" } },
+    { "id": "not-warning-free",   "probe": "build",    "role": "terminal", "when": { "claim": "violated" } },
+    { "id": "core-reads-wire",    "probe": "layering", "role": "terminal", "when": { "observation": "core.wire_imports",    "op": "gt", "value": 0 } },
+    { "id": "core-does-io",       "probe": "layering", "role": "terminal", "when": { "observation": "core.io_imports",      "op": "gt", "value": 0 } },
+    { "id": "core-looks-outward", "probe": "layering", "role": "terminal", "when": { "observation": "core.outward_imports", "op": "gt", "value": 0 } },
+    { "id": "spawns-a-process",   "probe": "layering", "role": "terminal", "when": { "observation": "process.imports",      "op": "gt", "value": 0 } },
+    { "id": "thin-coverage",      "probe": "coverage", "role": "advisory", "when": { "observation": "expressions.percent",  "op": "lt", "value": 80 } }
+  ],
+  "axes": [
+    { "id": "expressions",  "probe": "coverage", "observation": "expressions.percent",  "direction": "maximize", "unit": "%" },
+    { "id": "alternatives", "probe": "coverage", "observation": "alternatives.percent", "direction": "maximize", "unit": "%" }
+  ]
+}

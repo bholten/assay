@@ -1,0 +1,53 @@
+#!/bin/sh
+# Probe: coverage. Runs the test suite under HPC and reports how much
+# of the library it exercised. It measures; it has no opinion on what
+# is enough.
+#
+#   satisfied     the suite passed and the figures were read
+#   inconclusive  the suite did not build or did not pass (coverage of
+#                 a failing run is not reported), or HPC's summary
+#                 could not be read
+#
+# Percentages are HPC's own whole numbers. That rounding is deliberate:
+# selection compares axis values exactly, so the probe says how fine a
+# difference means anything.
+#
+#   coverage SUBJECT OUT      (run from the package root)
+set -u
+
+subject=$1 out=$2
+report() { .assay/report coverage "$subject" "$@" > "$out"; exit 0; }
+
+build=.assay/cache/coverage
+find "$build" -name '*.tix' -delete 2>/dev/null
+
+cabal test --enable-coverage --builddir="$build" \
+  || report inconclusive "the test suite did not build or did not pass under coverage"
+
+tix=$(find "$build" -name '*.tix' | head -n 1)
+[ -n "$tix" ] || report inconclusive "no coverage record was written"
+
+# Count the library only: leave out every module of the test suite.
+dirs=$(find "$build" -type d -path '*/hpc/vanilla/mix' | sed 's/^/--hpcdir=/')
+excludes=$(find "$build" -path '*/t/*/hpc/vanilla/mix/*' -name '*.mix' \
+  -exec basename {} .mix \; | sed 's/^/--exclude=/')
+
+# shellcheck disable=SC2086
+summary=$(hpc report "$tix" $dirs $excludes) \
+  || report inconclusive "hpc could not summarise the coverage record"
+echo "$summary"
+
+# Lines look like: ` 85% expressions used (4530/5307)`
+figure() {  # figure WORD FIELD   (FIELD: 1 percent, 2 used, 3 total)
+  echo "$summary" | sed -nE "s|^ *([0-9]+)% $1 used \(([0-9]+)/([0-9]+)\)\$|\\$2|p"
+}
+ep=$(figure expressions 1);  eu=$(figure expressions 2);  et=$(figure expressions 3)
+ap=$(figure alternatives 1); au=$(figure alternatives 2); at=$(figure alternatives 3)
+
+for value in "$ep" "$eu" "$et" "$ap" "$au" "$at"; do
+  [ -n "$value" ] || report inconclusive "hpc's summary was not in the form expected"
+done
+
+report satisfied "$ep% of expressions and $ap% of alternatives in the library were exercised" \
+  expressions.percent="$ep" expressions.used="$eu" expressions.total="$et" \
+  alternatives.percent="$ap" alternatives.used="$au" alternatives.total="$at"

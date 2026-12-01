@@ -1,0 +1,19 @@
+#!/bin/sh
+# Prints the subject of an assessment of this repository: the commit
+# that is checked out. It refuses when the working tree is anything
+# other than that commit, because the probes examine the tree, and a
+# report must not name a subject its source did not examine.
+#
+# This is the collector's choice of what a subject is. Assay itself
+# takes the subject as a word it was given.
+set -eu
+
+cd "$(git rev-parse --show-toplevel)"
+
+if [ -n "$(git status --porcelain)" ]; then
+  echo "assay: the working tree differs from the commit checked out;" >&2
+  echo "       commit or stash first, so that the subject is what the probes examine" >&2
+  exit 1
+fi
+
+git rev-parse HEAD

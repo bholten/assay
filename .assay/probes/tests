@@ -1,0 +1,35 @@
+#!/bin/sh
+# Probe: tests. Runs the test suite and reports what it said.
+#
+#   satisfied     every test passed
+#   violated      at least one test failed
+#   inconclusive  the suite did not build, or its result could not be read
+#
+#   tests SUBJECT OUT      (run from the package root)
+set -u
+
+subject=$1 out=$2
+report() { .assay/report tests "$subject" "$@" > "$out"; exit 0; }
+
+cabal build -v1 assay-test || report inconclusive "the test suite did not build"
+
+log=$(mktemp)
+trap 'rm -f "$log"' EXIT
+"$(cabal list-bin assay-test)" > "$log" 2>&1
+cat "$log"
+
+# tasty ends with one of:
+#   All 154 tests passed (0.43s)
+#   2 out of 154 tests failed (0.51s)
+verdict=$(grep -E '^(All [0-9]+ tests passed|[0-9]+ out of [0-9]+ tests failed)' "$log" | tail -n 1)
+case $verdict in
+  All*)
+    total=$(echo "$verdict" | sed -E 's/^All ([0-9]+) .*/\1/')
+    report satisfied "all $total tests passed" tests.total="$total" tests.failed=0 ;;
+  *failed*)
+    failed=$(echo "$verdict" | sed -E 's/^([0-9]+) out of .*/\1/')
+    total=$(echo "$verdict" | sed -E 's/^[0-9]+ out of ([0-9]+) .*/\1/')
+    report violated "$failed of $total tests failed" tests.total="$total" tests.failed="$failed" ;;
+  *)
+    report inconclusive "the suite ran but its result could not be read" ;;
+esac
