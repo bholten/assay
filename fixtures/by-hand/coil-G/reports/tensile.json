@@ -1,0 +1,10 @@
+{
+  "report": "assay-report/v1",
+  "probe": "tensile",
+  "subject": "coil-G",
+  "claim": "inconclusive",
+  "observations": {
+    "breaking.kn": 19
+  },
+  "summary": "sample parted inside the lower grip; not a rope strength"
+}

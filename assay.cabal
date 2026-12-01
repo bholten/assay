@@ -1,0 +1,130 @@
+cabal-version:      3.0
+name:               assay
+version:            0.1.0.0
+-- A short (one-line) description of the package.
+-- synopsis:
+
+-- A longer description of the package.
+-- description:
+license:            MIT
+license-file:       LICENSE
+author:             Brennan Holten
+maintainer:         bholten@protonmail.ch
+
+-- A copyright notice.
+-- copyright:
+build-type:         Simple
+extra-doc-files:    CHANGELOG.md
+
+-- Extra source files to be distributed with the package, such as examples, or a tutorial module.
+-- extra-source-files:
+
+common warnings
+    ghc-options: -Wall
+
+library
+    import:           warnings
+    exposed-modules:  Assay.Collector.Receipt,
+                      Assay.Command,
+                      Assay.Core.Algebra,
+                      Assay.Core.Digest,
+                      Assay.Core.Evidence,
+                      Assay.Core.Explanation,
+                      Assay.Core.Plan,
+                      Assay.Core.Selection,
+                      Assay.Data.Json,
+                      Assay.Data.V1.Dossier,
+                      Assay.Data.V1.Explanation,
+                      Assay.Data.V1.Receipt,
+                      Assay.Data.V1.Report,
+                      Assay.Data.V1.Selection,
+                      Assay.Data.V1.Standard,
+                      Assay.Dossier,
+                      Assay.Interpreter,
+                      Assay.Selection
+    -- Modules included in this library but not exported.
+    -- other-modules:
+
+    -- LANGUAGE extensions used by modules in this package.
+    -- other-extensions:
+
+    -- Other library packages from which modules are imported.
+    build-depends:    base ^>=4.18.3.0,
+                      aeson ==2.3.2.0,
+                      base16-bytestring ==1.0.2.0,
+                      bytestring ==0.11.5.4,
+                      containers ==0.8.1,
+                      cryptohash-sha256 ==0.11.102.1,
+                      process ==1.6.30.0,
+                      scientific ==0.3.10.0,
+                      text ==2.1.4
+
+    -- Directories containing source files.
+    hs-source-dirs:   src
+
+    -- Base language which the package is written in.
+    default-language: Haskell2010
+
+executable assay
+    -- Import common warning flags.
+    import:           warnings
+
+    -- .hs or .lhs file containing the Main module.
+    main-is:          Main.hs
+
+    -- Modules included in this executable, other than Main.
+    other-modules:    ByHand
+
+    -- LANGUAGE extensions used by modules in this package.
+    -- other-extensions:
+
+    -- Other library packages from which modules are imported.
+    build-depends:
+        base ^>=4.18.3.0,
+        assay,
+        bytestring ==0.11.5.4,
+        containers ==0.8.1,
+        scientific ==0.3.10.0,
+        text ==2.1.4
+
+    -- Directories containing source files. `fixtures` holds the worked
+    -- example, shared with the test suite.
+    hs-source-dirs:   app, fixtures
+
+    -- Base language which the package is written in.
+    default-language: Haskell2010
+
+test-suite assay-test
+    -- Import common warning flags.
+    import:           warnings
+
+    -- Base language which the package is written in.
+    default-language: Haskell2010
+
+    -- Modules included in this executable, other than Main.
+    other-modules:    ByHand
+
+    -- LANGUAGE extensions used by modules in this package.
+    -- other-extensions:
+
+    -- The interface type and version of the test suite.
+    type:             exitcode-stdio-1.0
+
+    -- Directories containing source files.
+    hs-source-dirs:   test, fixtures
+
+    -- The entrypoint to the test suite.
+    main-is:          Main.hs
+
+    -- Test dependencies.
+    build-depends:
+        base ^>=4.18.3.0,
+        assay,
+        aeson ==2.3.2.0,
+        bytestring ==0.11.5.4,
+        containers ==0.8.1,
+        scientific ==0.3.10.0,
+        tasty ==1.5.5,
+        tasty-hunit ==0.10.2,
+        tasty-quickcheck ==0.11.1,
+        text ==2.1.4

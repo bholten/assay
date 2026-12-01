@@ -1,0 +1,10 @@
+{
+  "report": "assay-report/v1",
+  "probe": "sheath-slip",
+  "subject": "coil-A",
+  "claim": "satisfied",
+  "observations": {
+    "slip.mm": 4
+  },
+  "summary": "slip rig, standard cycle"
+}

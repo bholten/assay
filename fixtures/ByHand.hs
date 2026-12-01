@@ -18,6 +18,7 @@ import Data.Scientific (Scientific)
 import Data.Text (Text)
 
 import Assay.Core.Algebra
+import Assay.Core.Plan
 
 -- Form P, table P1: the sources.
 probesExample :: [Probe]
@@ -53,12 +54,11 @@ axesExample =
          , direction = Minimize, unit = "g/m" }
   ]
 
--- A completed slip.
+-- A slip that was handed in.
 slip :: Claim -> [(Text, Scientific)] -> EvidenceSlot
 slip claim observations =
   Admitted ProbeReport
-    { execution    = Completed
-    , claim        = claim
+    { claim        = claim
     , observations = Map.fromList [ (name, Numeric value) | (name, value) <- observations ]
     }
 

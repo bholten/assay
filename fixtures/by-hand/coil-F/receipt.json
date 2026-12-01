@@ -1,0 +1,12 @@
+{
+  "receipt": "assay-receipt/v1",
+  "collector": "clerk:equipment-board",
+  "subject": "coil-F",
+  "reports": [
+    { "sha256": "427d2bd5408612bbbbd0ce120d24a44a68ccd5e910a49a8273ec37f8b378e9f7", "probe": "weighing", "source": "bench:balance", "basis": "collector_assertion" },
+    { "sha256": "a47e36ee5cf76bfcb853b3134202ae948893d951fe857b8930ee32f9dd9c9b5f", "probe": "inspection", "source": "inspector:stores", "basis": "collector_assertion" },
+    { "sha256": "80ee051d22daa541df782471acdb643e0a01ed35ec352b8a4c1d45b149d150fd", "probe": "handling", "source": "panel:riggers", "basis": "collector_assertion" },
+    { "sha256": "3d4ea9958aada82ce56d48744440d734c6e32c3ed0af94b7e1183e7f3fcefa00", "probe": "sheath-slip", "source": "bench:slip-rig", "basis": "collector_assertion" },
+    { "sha256": "6e60dc372b234d9013dad3a7c62159e4e715bdff3a99626d57a668dc1815d794", "probe": "tensile", "source": "lab:pull-frame", "basis": "collector_assertion" }
+  ]
+}

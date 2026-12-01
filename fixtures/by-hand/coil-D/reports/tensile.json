@@ -1,0 +1,10 @@
+{
+  "report": "assay-report/v1",
+  "probe": "tensile",
+  "subject": "coil-D",
+  "claim": "satisfied",
+  "observations": {
+    "breaking.kn": 33
+  },
+  "summary": "pulled to break"
+}

@@ -1,0 +1,14 @@
+{
+  "receipt": "assay-receipt/v1",
+  "collector": "clerk:equipment-board",
+  "subject": "coil-E",
+  "reports": [
+    { "sha256": "d76a6d6af1a7e85b0bf3e7c6baffe8b8fec974b7aaa97f8607f017f105306f9a", "probe": "weighing", "source": "bench:balance", "basis": "collector_assertion" },
+    { "sha256": "c710fb781680f4689b925ca5f6fcff3b345553b590007f6172a91f2b60410571", "probe": "inspection", "source": "inspector:stores", "basis": "collector_assertion" }
+  ],
+  "notes": {
+    "handling": "not examined: determination already reached",
+    "sheath-slip": "not examined: determination already reached",
+    "tensile": "not examined: determination already reached"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "report": "assay-report/v1",
+  "probe": "weighing",
+  "subject": "coil-E",
+  "claim": "satisfied",
+  "observations": {
+    "mass.g_per_m": 61
+  },
+  "summary": "10 m length weighed"
+}

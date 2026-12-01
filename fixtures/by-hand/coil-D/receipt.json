@@ -1,0 +1,12 @@
+{
+  "receipt": "assay-receipt/v1",
+  "collector": "clerk:equipment-board",
+  "subject": "coil-D",
+  "reports": [
+    { "sha256": "504c30863aa27b9b5889860f5f591f3942a11cb1d516444fb0d177742d8c85c0", "probe": "weighing", "source": "bench:balance", "basis": "collector_assertion" },
+    { "sha256": "61f50384590891c1b62c1c67604b6b6aabd5fa36ca87c913f56fc66d1fb16245", "probe": "inspection", "source": "inspector:stores", "basis": "collector_assertion" },
+    { "sha256": "f02ea82c76ed06533b24c656b2584cce64d24cc8a4e049916834b7d0acf3552c", "probe": "sheath-slip", "source": "bench:slip-rig", "basis": "collector_assertion" },
+    { "sha256": "0b99ad7cd24a387a168907ff166e27599d39d60a24b9e55482d05f4cccf63f60", "probe": "tensile", "source": "lab:pull-frame", "basis": "collector_assertion" }
+  ],
+  "notes": { "handling": "no report by the deadline" }
+}

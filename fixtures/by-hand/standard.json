@@ -1,0 +1,21 @@
+{
+  "standard": "assay-standard/v1",
+  "probes": [
+    { "id": "inspection",  "requirement": "must_apply",          "source": { "is": "inspector:stores" } },
+    { "id": "weighing",    "requirement": "must_apply",          "source": { "is": "bench:balance" } },
+    { "id": "sheath-slip", "requirement": "may_be_inapplicable", "source": { "is": "bench:slip-rig" } },
+    { "id": "tensile",     "requirement": "must_apply",          "source": { "is": "lab:pull-frame" } },
+    { "id": "handling",    "requirement": "not_required",        "source": { "is": "panel:riggers" } }
+  ],
+  "rules": [
+    { "id": "visible-damage", "probe": "inspection",  "role": "terminal", "when": { "claim": "violated" } },
+    { "id": "too-weak",       "probe": "tensile",     "role": "terminal", "when": { "observation": "breaking.kn", "op": "lt", "value": 24 } },
+    { "id": "sheath-creep",   "probe": "sheath-slip", "role": "terminal", "when": { "observation": "slip.mm", "op": "gt", "value": 20 } },
+    { "id": "heavy",          "probe": "weighing",    "role": "advisory", "when": { "observation": "mass.g_per_m", "op": "gt", "value": 75 } },
+    { "id": "stiff",          "probe": "handling",    "role": "advisory", "when": { "observation": "handling.grade", "op": "lt", "value": 3 } }
+  ],
+  "axes": [
+    { "id": "strength", "probe": "tensile",  "observation": "breaking.kn",  "direction": "maximize", "unit": "kN" },
+    { "id": "mass",     "probe": "weighing", "observation": "mass.g_per_m", "direction": "minimize", "unit": "g/m" }
+  ]
+}

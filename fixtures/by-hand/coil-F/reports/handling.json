@@ -1,0 +1,10 @@
+{
+  "report": "assay-report/v1",
+  "probe": "handling",
+  "subject": "coil-F",
+  "claim": "satisfied",
+  "observations": {
+    "handling.grade": 5
+  },
+  "summary": "panel of three"
+}

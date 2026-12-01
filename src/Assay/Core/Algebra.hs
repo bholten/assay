@@ -16,12 +16,13 @@ import Data.Scientific (Scientific)
 import Data.Text (Text)
 import Data.Map (Map)
 import qualified Data.Map as Map
-import qualified Data.Set as Set
 
--- Identity. Opaque: compared for equality and never interpreted.
-newtype Digest    = Digest Text    deriving (Eq, Ord, Show)
+import Assay.Core.Digest
+import Assay.Core.Plan
+
+-- What is being assessed. Opaque: compared for equality and never
+-- interpreted.
 newtype SubjectId = SubjectId Text deriving (Eq, Ord, Show)
-newtype SourceRef = SourceRef Text deriving (Eq, Ord, Show)
 
 -- Epistemology:
 
@@ -36,56 +37,33 @@ data Claim
   | Inconclusive
   deriving (Eq, Show)
 
-data DeterminateClaim
-  = ClaimSatisfied
-  | ClaimViolated
-  deriving (Eq, Show)
-
 {-
-What one probe's evidence establishes. Exactly one of five, and only
+What one probe's evidence establishes. Exactly one of four, and only
 `Applicable` carries a claim and observations that a rule or an axis
 may read.
 
-The first two differ in kind. `NoAdmittedReport` is a fact about the
-evidence set: nothing was admitted for this probe, so we do not know
-whether anything ran. `SourceFailed` is a fact stated by an admitted
-report: the source says its own procedure did not complete.
+`NoAdmittedReport` is a fact about the evidence set: nothing was
+admitted for this probe, so we do not know whether anything ran. The
+other three are what an admitted report says.
 -}
 data ProbeFinding
   = NoAdmittedReport EvidenceProblem
-  | SourceFailed Failure
   | InconclusiveFinding
   | Inapplicable
   | Applicable DeterminateClaim Observations
   deriving (Eq, Show)
 
-data Failure
-  = TimedOut
-  | Errored
-  | WasCanceled
-  deriving (Eq, Show)
-
--- A number is the decimal value it denotes: 76 and 76.0 are equal,
--- and nothing passes through binary floating point.
-data Observation
-  = Numeric Scientific
-  | Textual Text
-  | Boolean Bool
-  deriving (Eq, Show)
-
 type Observations = Map Text Observation
 
--- The report a source writes:
-data Execution
-  = Completed
-  | Timeout
-  | ExecutionError
-  | Canceled
-  deriving (Eq, Show)
+{-
+The report a source writes.
 
+There is no account of how the source's procedure ran. Assay does not
+run probes, so a procedure that timed out or was cancelled leaves no
+report at all, and a source whose procedure broke says `Inconclusive`.
+-}
 data ProbeReport = ProbeReport
-  { execution    :: Execution
-  , claim        :: Claim
+  { claim        :: Claim
   , observations :: Observations
   }
   deriving (Eq, Show)
@@ -100,9 +78,11 @@ reads. Reconciliation decides what is admissible; it never applies a
 rule.
 -}
 data ReportProblem
-  = SubjectMismatch SubjectId SubjectId -- established by the collector; stated by the report
+  = ProbeMismatch Text Text             -- the probe the receipt binds the report to; the probe the report states
+  | SubjectMismatch SubjectId SubjectId -- the receipt's subject; the subject the report states
   | SourceNotEstablished SourceRef      -- the standard expects this source; the collector vouched for none
   | SourceMismatch SourceRef SourceRef  -- expected; established
+  | SourceBasisUnverified SourceRef Text -- expected; the basis the receipt gives, which Assay cannot verify
   | InvalidReport Text
   deriving (Eq, Ord, Show)
 
@@ -127,40 +107,13 @@ data EvidenceSlot
 promoteEvidence :: EvidenceSlot -> ProbeFinding
 promoteEvidence (NoEvidence problem) = NoAdmittedReport problem
 promoteEvidence (Admitted report)    =
-    case report.execution of
-        Timeout        -> SourceFailed TimedOut
-        ExecutionError -> SourceFailed Errored
-        Canceled       -> SourceFailed WasCanceled
-        Completed      ->
-            case report.claim of
-                Satisfied     -> Applicable ClaimSatisfied report.observations
-                Violated      -> Applicable ClaimViolated report.observations
-                NotApplicable -> Inapplicable
-                Inconclusive  -> InconclusiveFinding
+    case report.claim of
+        Satisfied     -> Applicable ClaimSatisfied report.observations
+        Violated      -> Applicable ClaimViolated report.observations
+        NotApplicable -> Inapplicable
+        Inconclusive  -> InconclusiveFinding
 
 -- Promote all the evidence
-data Requirement
-  = NotRequired
-  | RequiredMayBeInapplicable
-  | RequiredMustApply
-  deriving (Eq, Show)
-
--- Who may answer for a probe's claim. `AnySource` leaves that to
--- whoever collected the evidence, which is an explicit trust choice
--- by the author.  Read by reconciliation only; no step of the
--- assessment consults it.
-data SourcePolicy
-  = AnySource
-  | SourceIs SourceRef
-  deriving (Eq, Show)
-
-data Probe = Probe
-  { id          :: Text
-  , requirement :: Requirement
-  , source      :: SourcePolicy
-  }
-  deriving (Eq, Show)
-
 promoteProbes :: [Probe] -> Map Text EvidenceSlot -> Map Text ProbeFinding
 promoteProbes probes slots =
   Map.fromList [ (probe.id, finding probe) | probe <- probes ]
@@ -173,7 +126,6 @@ promoteProbes probes slots =
 -- Rule/Claim Evaluation
 data RuleProblem
   = ProbeUnadmitted EvidenceProblem
-  | ProbeFailed Failure
   | ProbeInconclusive
   | ObservationMissing Text
   | ObservationIncomparable Text
@@ -191,7 +143,6 @@ evaluateClaim :: DeterminateClaim -> ProbeFinding -> RuleOutcome
 evaluateClaim expected finding =
   case finding of
     NoAdmittedReport p  -> NotEvaluated (ProbeUnadmitted p)
-    SourceFailed f      -> NotEvaluated (ProbeFailed f)
     InconclusiveFinding -> NotEvaluated ProbeInconclusive
     Inapplicable        -> Vacuous
     Applicable actual _ ->
@@ -217,9 +168,6 @@ evaluateRule rule finding =
         case finding of
           NoAdmittedReport problem ->
             NotEvaluated (ProbeUnadmitted problem)
-
-          SourceFailed failure ->
-            NotEvaluated (ProbeFailed failure)
 
           InconclusiveFinding ->
             NotEvaluated ProbeInconclusive
@@ -279,7 +227,6 @@ evaluateRules rules findings =
 -- Requirements
 data RequirementFailure
   = RequiredUnadmitted EvidenceProblem
-  | RequiredFailed Failure
   | RequiredInconclusive
   | RequiredNotApplicable
   | IncompleteRule Text RuleProblem
@@ -309,7 +256,6 @@ completeRequired :: ProbeFinding -> RuleFindings -> AxisFindings -> RequirementF
 completeRequired finding rules axes =
   case finding of
     NoAdmittedReport problem -> Undischarged (RequiredUnadmitted problem :| [])
-    SourceFailed failure     -> Undischarged (RequiredFailed failure :| [])
     InconclusiveFinding      -> Undischarged (RequiredInconclusive :| [])
     Inapplicable             -> Undischarged (RequiredNotApplicable :| [])
     Applicable _ _ ->
@@ -378,56 +324,13 @@ checkRequirements probes findings rules axes =
       where
         pid = probe.id
 
--- Rule
-data RuleRole
-  = Terminal
-  | Advisory
-  deriving (Eq, Show)
-
-data Comparison
-  = LessThan
-  | LessOrEqual
-  | GreaterThan
-  | GreaterOrEqual
-  | EqualTo
-  | NotEqualTo
-  deriving (Eq, Show)
-
-data Condition
-  = ClaimIs DeterminateClaim
-  | ObservationIs Text Comparison Observation
-  deriving (Eq, Show)
-
-data Rule = Rule
-  { id        :: Text
-  , probe     :: Text
-  , role      :: RuleRole
-  , condition :: Condition
-  }
-  deriving (Eq, Show)
-
 -- Axis
-data Direction
-  = Maximize
-  | Minimize
-  deriving (Eq, Show)
-
-data Axis = Axis
-  { id          :: Text
-  , probe       :: Text
-  , observation :: Text
-  , direction   :: Direction
-  , unit        :: Text
-  }
-  deriving (Eq, Show)
-
 -- Why an axis has no value. `AxisInapplicable` is the only cause that says the
 -- axis does not apply to this subject; every other cause is a measurement that
 -- is incomplete. An axis may sit on a probe that is not required, so an
 -- incomplete axis can occur under `Eligible`.
 data AxisAbsence
   = AxisUnadmitted EvidenceProblem
-  | AxisFailed Failure
   | AxisInconclusive
   | AxisInapplicable
   | AxisObservationMissing Text
@@ -452,7 +355,6 @@ resolveAxis axis finding =
     case finding of
       Nothing                         -> Unmeasured $ AxisProbeFindingMissing axis.probe
       Just (NoAdmittedReport problem) -> Unmeasured $ AxisUnadmitted problem
-      Just (SourceFailed failure)     -> Unmeasured $ AxisFailed failure
       Just InconclusiveFinding        -> Unmeasured AxisInconclusive
       Just Inapplicable               -> Unmeasured AxisInapplicable
       Just (Applicable _ observations) ->
@@ -549,106 +451,3 @@ assess plan slots =
               (Map.findWithDefault [] probe.id indexedAxes)
           ]
       ]
-
-{-
-Actual constructor
-
-Use `admit`. The constructor is still exported; sealing it waits on the
-question below.
-
-Every rule needs a probe, every axis needs a probe, but probes can be orphaned?
-
-E.g. required probe with no axis or rule; like a "review approved" probe?
-
-Or should we tighten up the internal data models more?
-
-maybe instead of probe, rule, and axis, something like this:
-
-data ProbeSpec = ProbeSpec
-  { probeId     :: ProbeId
-  , requirement :: Requirement
-  , rules       :: [RuleSpec]
-  , axes        :: [AxisSpec]
-  }
-
-data RuleSpec = RuleSpec
-  { ruleId        :: RuleId
-  , ruleRole      :: RuleRole
-  , ruleCondition :: Condition
-  }
-
-data AxisSpec = AxisSpec
-  { axisId          :: AxisId
-  , axisObservation :: ObservationId
-  , axisDirection   :: Direction
-  , axisUnit        :: Text
-  }
-
--}
-data AdmittedPlan
-  = AdmittedPlan
-  { probes :: [Probe]
-  , rules  :: [Rule]
-  , axes   :: [Axis]
-  }
-  deriving (Eq, Show)
-
-data PlanProblem
-  = NoProbes
-  | DuplicateProbe Text
-  | DuplicateRule Text
-  | DuplicateAxis Text
-  | RuleProbeUndeclared Text Text           -- rule; probe
-  | AxisProbeUndeclared Text Text           -- axis; probe
-  | TerminalRuleOnUnrequiredProbe Text Text -- rule; probe
-  | OrderingNeedsNumber Text                -- rule
-  deriving (Eq, Show)
-
-{-
-Admission. The assessment relies on these refusals and does not re-check them.
-
-Admitted on purpose, where the Rust prototype differs or one might
-expect a refusal: an axis on a probe that is not required, and a plan
-with no required probe at all (it is then `Eligible Vacuously`).
--}
-admit :: [Probe] -> [Rule] -> [Axis] -> Either (NonEmpty PlanProblem) AdmittedPlan
-admit probes rules axes =
-  case NE.nonEmpty found of
-    Nothing       -> Right AdmittedPlan { probes = probes, rules = rules, axes = axes }
-    Just refusals -> Left refusals
-
-  where
-    declared = Set.fromList [ probe.id | probe <- probes ]
-    required = Set.fromList [ probe.id | probe <- probes, probe.requirement /= NotRequired ]
-
-    found = concat
-      [ [ NoProbes | null probes ]
-      , map DuplicateProbe (duplicates [ probe.id | probe <- probes ])
-      , map DuplicateRule  (duplicates [ rule.id  | rule  <- rules ])
-      , map DuplicateAxis  (duplicates [ axis.id  | axis  <- axes ])
-      , [ RuleProbeUndeclared rule.id rule.probe
-        | rule <- rules, not (rule.probe `Set.member` declared) ]
-      , [ AxisProbeUndeclared axis.id axis.probe
-        | axis <- axes, not (axis.probe `Set.member` declared) ]
-        -- A source whose answer can reject must not go unconsulted while the
-        -- subject is found eligible.
-      , [ TerminalRuleOnUnrequiredProbe rule.id rule.probe
-        | rule <- rules
-        , rule.role == Terminal
-        , rule.probe `Set.member` declared
-        , not (rule.probe `Set.member` required) ]
-      , [ OrderingNeedsNumber rule.id
-        | rule <- rules
-        , ObservationIs _ op expected <- [rule.condition]
-        , isOrdering op
-        , not (isNumeric expected) ]
-      ]
-
-    isOrdering op = op `notElem` [EqualTo, NotEqualTo]
-
-    isNumeric (Numeric _) = True
-    isNumeric _           = False
-
-duplicates :: [Text] -> [Text]
-duplicates xs =
-  [ x | (x, n) <- Map.toList (Map.fromListWith (+) [ (x, 1 :: Int) | x <- xs ]), n > 1 ]
