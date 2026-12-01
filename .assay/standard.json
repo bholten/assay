@@ -13,6 +13,11 @@
     { "id": "core-does-io",       "probe": "layering", "role": "terminal", "when": { "observation": "core.io_imports",      "op": "gt", "value": 0 } },
     { "id": "core-looks-outward", "probe": "layering", "role": "terminal", "when": { "observation": "core.outward_imports", "op": "gt", "value": 0 } },
     { "id": "spawns-a-process",   "probe": "layering", "role": "terminal", "when": { "observation": "process.imports",      "op": "gt", "value": 0 } },
+    { "id": "assay-knows-warden",        "probe": "layering", "role": "terminal", "when": { "observation": "assay.warden_imports",        "op": "gt", "value": 0 } },
+    { "id": "warden-core-reads-wire",    "probe": "layering", "role": "terminal", "when": { "observation": "warden.core_wire_imports",    "op": "gt", "value": 0 } },
+    { "id": "warden-core-does-io",       "probe": "layering", "role": "terminal", "when": { "observation": "warden.core_io_imports",      "op": "gt", "value": 0 } },
+    { "id": "warden-core-reads-assay",   "probe": "layering", "role": "terminal", "when": { "observation": "warden.core_assay_imports",   "op": "gt", "value": 0 } },
+    { "id": "warden-core-looks-outward", "probe": "layering", "role": "terminal", "when": { "observation": "warden.core_outward_imports", "op": "gt", "value": 0 } },
     { "id": "thin-coverage",      "probe": "coverage", "role": "advisory", "when": { "observation": "expressions.percent",  "op": "lt", "value": 80 } }
   ],
   "axes": [

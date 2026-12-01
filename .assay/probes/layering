@@ -7,6 +7,16 @@
 #   core.outward_imports  Assay.Core.* importing Assay.* outside the core
 #   process.imports       anything importing System.Process
 #
+# And between Assay and the Warden, which is downstream of it:
+#
+#   assay.warden_imports        Assay.*, or the assay program, importing Warden.*
+#   warden.core_wire_imports    Warden.Core.* importing aeson
+#   warden.core_io_imports      Warden.Core.* importing a module that does IO
+#   warden.core_assay_imports   Warden.Core.* importing anything of Assay's
+#                               but its digests: the part that applies a
+#                               policy sees a case, and no dossier
+#   warden.core_outward_imports Warden.Core.* importing Warden.* outside it
+#
 # It reads import lines and nothing else, so it misses IO reached
 # through a module it does not list, and anything hidden behind CPP.
 #
@@ -22,18 +32,40 @@ imports() {
 }
 count() { grep -cE "$1" || true; }
 
+# Every .hs file under the directories given that exist.
+sources() {
+  for dir in "$@"; do [ -d "$dir" ] && find "$dir" -name '*.hs'; done
+  true
+}
+
 core=$(imports src/Assay/Core/*.hs)
 # shellcheck disable=SC2046
-everything=$(imports $(find src app test fixtures -name '*.hs'))
+everything=$(imports $(sources src app warden test fixtures))
+# shellcheck disable=SC2046
+assay=$(imports $(sources src/Assay app))
+# shellcheck disable=SC2046
+warden=$(imports /dev/null $(sources src/Warden/Core))
+
+io_modules='^(System\.|Control\.Concurrent|Control\.Exception|Data\.IORef|Debug\.Trace|Foreign|GHC\.IO|GHC\.Conc|Network)'
 
 wire=$(echo "$core" | count '^Data\.Aeson')
-io=$(echo "$core" | count '^(System\.|Control\.Concurrent|Control\.Exception|Data\.IORef|Debug\.Trace|Foreign|GHC\.IO|GHC\.Conc|Network)')
+io=$(echo "$core" | count "$io_modules")
 outward=$(echo "$core" | grep -E '^Assay\.' | grep -cvE '^Assay\.Core\.' || true)
 process=$(echo "$everything" | count '^System\.Process')
 
-modules=$(ls src/Assay/Core/*.hs | wc -l | tr -d ' ')
+assay_warden=$(echo "$assay" | count '^Warden\.')
+warden_wire=$(echo "$warden" | count '^Data\.Aeson')
+warden_io=$(echo "$warden" | count "$io_modules")
+warden_assay=$(echo "$warden" | grep -E '^Assay\.' | grep -cvE '^Assay\.Core\.Digest$' || true)
+warden_outward=$(echo "$warden" | grep -E '^Warden\.' | grep -cvE '^Warden\.Core\.' || true)
+
+modules=$(sources src/Assay/Core src/Warden/Core | wc -l | tr -d ' ')
 
 .assay/report layering "$subject" satisfied \
   "read the imports of $modules core modules and of every source file" \
   core.wire_imports="$wire" core.io_imports="$io" \
-  core.outward_imports="$outward" process.imports="$process" > "$out"
+  core.outward_imports="$outward" process.imports="$process" \
+  assay.warden_imports="$assay_warden" \
+  warden.core_wire_imports="$warden_wire" warden.core_io_imports="$warden_io" \
+  warden.core_assay_imports="$warden_assay" \
+  warden.core_outward_imports="$warden_outward" > "$out"

@@ -31,6 +31,7 @@ library
                       Assay.Core.Evidence,
                       Assay.Core.Explanation,
                       Assay.Core.Plan,
+                      Assay.Core.Record,
                       Assay.Core.Selection,
                       Assay.Data.Json,
                       Assay.Data.V1.Dossier,
@@ -41,7 +42,17 @@ library
                       Assay.Data.V1.Standard,
                       Assay.Dossier,
                       Assay.Interpreter,
-                      Assay.Selection
+                      Assay.Selection,
+                      Warden.Case,
+                      Warden.Command,
+                      Warden.Core.Case,
+                      Warden.Core.Decision,
+                      Warden.Core.Policy,
+                      Warden.Data.V1.Brief,
+                      Warden.Data.V1.Decision,
+                      Warden.Data.V1.Policy,
+                      Warden.Data.V1.Words,
+                      Warden.Decide
     -- Modules included in this library but not exported.
     -- other-modules:
 
@@ -92,6 +103,20 @@ executable assay
     hs-source-dirs:   app, fixtures
 
     -- Base language which the package is written in.
+    default-language: Haskell2010
+
+-- Decisions as code: a policy applied to what Assay established. A
+-- second program, downstream of the first. Its modules are
+-- `Warden.*` in the library, and nothing under `Assay.*` imports
+-- them.
+executable warden
+    import:           warnings
+    main-is:          Main.hs
+    build-depends:
+        base ^>=4.18.3.0,
+        assay,
+        bytestring ==0.11.5.4
+    hs-source-dirs:   warden
     default-language: Haskell2010
 
 test-suite assay-test

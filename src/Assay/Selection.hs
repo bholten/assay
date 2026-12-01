@@ -16,6 +16,9 @@ module Assay.Selection
   ( selectDossiers
   , explainDossiers
   , candidateOf
+    -- * One dossier, as handed in
+  , readDossier
+  , inputOf
   ) where
 
 import Data.ByteString (ByteString)
@@ -23,6 +26,7 @@ import Data.ByteString (ByteString)
 import Assay.Core.Algebra
 import Assay.Core.Digest
 import Assay.Core.Explanation
+import Assay.Core.Record (Record(..))
 import Assay.Core.Selection
 import qualified Assay.Data.V1.Dossier as Wire
 import Assay.Dossier
@@ -35,11 +39,22 @@ explainDossiers :: [ByteString] -> Explanation
 explainDossiers = explain . map input
 
 input :: ByteString -> Input
-input bytes =
-  case Wire.decode bytes of
-    Left problem                           -> Unusable (digestOf bytes) (DossierUnreadable problem)
-    Right Wire.CarriesNoAssessment         -> Unusable (digestOf bytes) DossierNotAssessed
-    Right (Wire.CarriesAssessment carried) -> Usable (digestOf bytes) carried
+input = inputOf . readDossier
+
+-- A dossier as handed in: the digest of its bytes, and everything it
+-- records, or why it cannot be used.
+readDossier :: ByteString -> (Digest, Either Unusable Record)
+readDossier bytes =
+  ( digestOf bytes
+  , case Wire.decode bytes of
+      Left problem                           -> Left (DossierUnreadable problem)
+      Right Wire.CarriesNoAssessment         -> Left DossierNotAssessed
+      Right (Wire.CarriesAssessment carried) -> Right carried )
+
+-- What selection takes of it.
+inputOf :: (Digest, Either Unusable Record) -> Input
+inputOf (digest, Left why)     = Unusable digest why
+inputOf (digest, Right record) = Usable digest record.candidate
 
 -- What selection will read from a dossier once it is written. Reading
 -- the written dossier back gives exactly this.

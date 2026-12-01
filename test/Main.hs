@@ -39,6 +39,7 @@ import Assay.Core.Digest
 import Assay.Core.Evidence
 import Assay.Core.Explanation
 import Assay.Core.Plan
+import Assay.Core.Record (Record(..))
 import Assay.Core.Selection
 import Assay.Data.Json (admissibleLiteral, strictValue)
 import qualified Assay.Data.V1.Explanation as WireExplanation
@@ -50,6 +51,15 @@ import qualified Assay.Data.V1.Dossier as WireDossier
 import Assay.Dossier
 import Assay.Interpreter
 import Assay.Selection
+import qualified Warden.Case as W
+import qualified Warden.Command as Warden
+import qualified Warden.Core.Case as W
+import qualified Warden.Core.Decision as W
+import qualified Warden.Core.Policy as W
+import qualified Warden.Data.V1.Brief as WireBrief
+import qualified Warden.Data.V1.Decision as WireDecision
+import qualified Warden.Data.V1.Policy as WirePolicy
+import qualified Warden.Decide as W
 import ByHand
 
 main :: IO ()
@@ -74,6 +84,12 @@ tests = testGroup "Assay"
   , selectionProperties
   , assessmentProperties
   , reconciliationProperties
+  , wardenCore
+  , wardenPolicies
+  , wardenByHand
+  , wardenAnswers
+  , wardenDocuments
+  , wardenProperties
   ]
 
 -- Helpers ---------------------------------------------------------------------
@@ -1291,7 +1307,7 @@ coilDossier coil = dossierBytes . assessDocuments <$> wholeCoil coil
 
 readingDossiers :: TestTree
 readingDossiers = testGroup "Reading a dossier back"
-  [ testProperty "What selection reads from a written dossier is what the assessment established" $
+  [ testProperty "What is read back from a written dossier is what the assessment established" $
       forAll genCase $ \(plan, slots) ->
         let dossier = Dossier
               { algebra = algebraVersion, standard = named "standard", receipt = named "receipt"
@@ -1300,7 +1316,26 @@ readingDossiers = testGroup "Reading a dossier back"
                   { slots = Map.fromList [ (probe.id, Map.findWithDefault nothingSubmitted probe.id slots) | probe <- plan.probes ]
                   , admitted = Map.empty, answered = Map.empty, refusals = [], extraneous = [], unreceived = [] }
               , assessment = assess plan slots }
-        in WireDossier.decode (dossierBytes (Assessed dossier)) === Right (WireDossier.CarriesAssessment (candidateOf dossier))
+        in case WireDossier.decode (dossierBytes (Assessed dossier)) of
+             Right (WireDossier.CarriesAssessment record) -> conjoin
+               [ record.candidate  === candidateOf dossier
+               , record.assessment === dossier.assessment
+               , record.receipt    === dossier.receipt
+               , record.collector  === dossier.collector ]
+             other -> counterexample (show other) False
+
+  , testCase "The worked example on disk reads back whole: assessment, reports and who answered" $
+      mapM_ (\(coil, _) -> do
+        dossier <- assessed . assessDocuments =<< wholeCoil coil
+        case WireDossier.decode (dossierBytes (Assessed dossier)) of
+          Right (WireDossier.CarriesAssessment record) -> do
+            record.assessment @?= dossier.assessment
+            record.admitted   @?= dossier.evidence.admitted
+            record.answered   @?= dossier.evidence.answered
+            record.refusals   @?= dossier.evidence.refusals
+            record.extraneous @?= dossier.evidence.extraneous
+            record.unreceived @?= dossier.evidence.unreceived
+          other -> assertFailure (show other)) onDisk
 
   , testCase "A dossier recording that no assessment was made carries none" $ do
       docs <- wholeCoil "A"
@@ -1323,6 +1358,16 @@ readingDossiers = testGroup "Reading a dossier back"
             , replaceText "\"subject\":\"coil-A\"," "\"subject\":\"coil-A\",\"score\":9," eligible
             , replaceText "\"id\":\"mass\"" "\"id\":\"strength\"" eligible
             , replaceText "\"rules\":[" "\"rules\":{},\"x\":[" eligible
+            -- And in everything a later reader relies on.
+            , replaceText "\"outcome\":\"fired\"" "\"outcome\":\"tripped\"" eligible
+            , replaceText "\"outcome\":\"fired\"" "\"outcome\":\"fired\",\"reason\":\"inconclusive\"" eligible
+            , replaceText "\"role\":\"advisory\"" "\"role\":\"optional\"" eligible
+            , replaceText "\"by\":\"finding\"" "\"by\":\"decree\"" eligible
+            , replaceText "\"finding\":\"applicable\",\"claim\":\"satisfied\"" "\"finding\":\"applicable\"" eligible
+            , replaceText "\"finding\":\"applicable\"" "\"finding\":\"no_admitted_report\"" eligible
+            , replaceText "\"status\":\"admitted\"" "\"status\":\"accepted\"" eligible
+            , replaceText ",\"basis\":\"collector_assertion\"" "" eligible
+            , replaceText "\"refused\":[]" "\"refused\":[{}]" eligible
             ]
       isRight (WireDossier.decode eligible) @?= True
       filter (isRight . WireDossier.decode) altered @?= []
@@ -2145,4 +2190,743 @@ reconciliationProperties = testGroup "Properties of reconciliation"
           in counterexample (show reconciled) $
                not (isEligible assessment.classification)
                  || all isAdmitted [ probe | probe <- plan.probes, probe.requirement /= NotRequired ]
+  ]
+
+-- The Warden ------------------------------------------------------------------------------
+
+-- A case in which everything is in order, to vary.
+plainCase :: W.Case
+plainCase = W.Case
+  { standards   = [named "S-1"]
+  , standing    = W.Established W.Eligible
+  , eligibility = W.Established W.Substantive
+  , cohort      = W.Established W.OnlyCandidate
+  , reference   = W.Established W.NotCompared
+  , comparedOn  = []
+  , notCompared = Just W.NoReference
+  , flags       = Map.empty
+  , inputs      = W.Established W.Complete
+  }
+
+standingAs :: W.Standing -> W.Case
+standingAs W.Eligible = plainCase
+standingAs other      = plainCase { W.standing = W.Established other, W.eligibility = W.DoesNotArise, W.cohort = W.DoesNotArise }
+
+flagged :: Text -> W.Flag -> W.Case -> W.Case
+flagged name outcome found = found { W.flags = Map.insert name (W.Established outcome) found.flags }
+
+wardenRow :: Text -> W.Outcome -> [W.Condition] -> W.Row
+wardenRow name outcome conditions = W.Row { id = name, outcome = outcome, conditions = conditions, note = Nothing }
+
+policyOf :: [W.Row] -> IO W.AdmittedPolicy
+policyOf rows =
+  either (\problems -> assertFailure ("policy refused: " ++ show problems)) pure
+         (W.admit "accept" [named "S-1"] rows)
+
+rulingUnder :: [W.Row] -> W.Case -> IO W.Ruling
+rulingUnder rows found = (\policy -> (W.decide policy found).ruling) <$> policyOf rows
+
+rowStates :: W.Decision -> [(Text, W.State)]
+rowStates decision = [ (one.row.id, one.state) | one <- decision.rows ]
+
+wardenCore :: TestTree
+wardenCore = testGroup "The Warden: a policy applied to a case"
+  [ testCase "A failure outweighs an unknown within a row" $ do
+      -- Refer when eligible and the flag fired; permit a rejected subject.
+      let rows = [ wardenRow "A" (W.Refer "maintainer") [W.StandingIn (W.Eligible :| []), W.FlagIn "security-review" (W.FlagFired :| [])]
+                 , wardenRow "B" W.Permit [W.StandingIn (W.Rejected :| [])] ]
+      policy <- policyOf rows
+      -- Eligible, and nothing is known about the flag: row A is open.
+      let open = W.decide policy plainCase
+      rowStates open @?= [("A", W.Open), ("B", W.DoesNotApply)]
+      open.ruling    @?= W.Undetermined (W.NotSettled ("A" :| []))
+      -- Rejected: the flag could not have made row A apply.
+      let rejected = W.decide policy (standingAs W.Rejected)
+      rowStates rejected @?= [("A", W.DoesNotApply), ("B", W.Applies)]
+      rejected.ruling    @?= W.Permitted
+
+  , testCase "An open row stops only a ruling it could change" $ do
+      let rows = [ wardenRow "A" (W.Refer "maintainer") [W.StandingIn (W.Unresolved :| [])]
+                 , wardenRow "B" W.Permit [W.FlagIn "documentation-reviewed" (W.FlagFired :| [])] ]
+      -- Row B is open, and whatever it comes to the referral stands.
+      ruling <- rulingUnder rows (standingAs W.Unresolved)
+      ruling @?= W.Referred ("maintainer" :| []) []
+
+  , testCase "The order is forbid, then refer, then permit, wherever the rows are written" $ do
+      let permit = wardenRow "p" W.Permit [W.StandingIn (W.Eligible :| [])]
+          refer  = wardenRow "r" (W.Refer "someone") [W.InputsIn (W.Complete :| [])]
+          forbid = wardenRow "f" W.Forbid [W.CohortIn (W.OnlyCandidate :| [])]
+      one   <- rulingUnder [permit] plainCase
+      two   <- rulingUnder [permit, refer] plainCase
+      three <- rulingUnder [permit, refer, forbid] plainCase
+      (one, two, three) @?= (W.Permitted, W.Referred ("someone" :| []) [], W.Forbidden)
+
+  , testCase "Each kind of row: one that applies, else one that is open, else the next kind" $ do
+      let unknown outcome name = wardenRow name outcome [W.FlagIn "nobody-recorded" (W.FlagFired :| [])]
+          sure outcome name    = wardenRow name outcome [W.StandingIn (W.Eligible :| [])]
+          never outcome name   = wardenRow name outcome [W.StandingIn (W.Rejected :| [])]
+          stopped              = W.Undetermined . W.NotSettled . (:| [])
+      rulings <- mapM (`rulingUnder` plainCase)
+        [ [unknown W.Forbid "f", sure W.Forbid "g"]                    -- a forbid row applies
+        , [unknown W.Forbid "f", sure (W.Refer "x") "r"]               -- an open forbid row stops a referral
+        , [unknown W.Forbid "f", sure W.Permit "p"]                    -- and a permit
+        , [unknown (W.Refer "x") "r", sure W.Permit "p"]               -- an open refer row stops a permit
+        , [never W.Forbid "f", unknown W.Permit "q", sure W.Permit "p"] -- an open permit row stops nothing already granted
+        , [never W.Forbid "f", unknown W.Permit "q"]                   -- but with nothing granted, it is what is missing
+        , [never W.Forbid "f", never (W.Refer "x") "r", never W.Permit "p"]
+        ]
+      rulings @?=
+        [ W.Forbidden, stopped "f", stopped "f", stopped "r", W.Permitted, stopped "q", W.Undetermined W.NoRowApplies ]
+
+  , testCase "A referral keeps confirmed recipients apart from possible ones" $ do
+      let rows = [ wardenRow "1" (W.Refer "the board") [W.StandingIn (W.Eligible :| [])]
+                 , wardenRow "2" (W.Refer "the head rigger") [W.FlagIn "nobody-recorded" (W.FlagFired :| [])]
+                 , wardenRow "3" (W.Refer "the board") [W.InputsIn (W.Complete :| [])]
+                 , wardenRow "4" (W.Refer "nobody") [W.StandingIn (W.Rejected :| [])] ]
+      ruling <- rulingUnder rows plainCase
+      -- The board is named once though two rows name it.
+      ruling @?= W.Referred ("the board" :| []) [("2", "the head rigger")]
+
+  , testCase "A recorded incompleteness is an answer, and satisfies a condition only by name" $ do
+      let catching answers = [ wardenRow "r" (W.Refer "the head rigger") [W.FlagIn "stiff" answers]
+                             , wardenRow "p" W.Permit [W.StandingIn (W.Eligible :| [])] ]
+          ungraded = flagged "stiff" W.FlagNotEvaluated plainCase
+      careless <- rulingUnder (catching (W.FlagFired :| [])) ungraded
+      careful  <- rulingUnder (catching (W.FlagFired :| [W.FlagNotEvaluated])) ungraded
+      -- The row fails, it is not open: not evaluated is what the dossier says.
+      careless @?= W.Permitted
+      careful  @?= W.Referred ("the head rigger" :| []) []
+
+  , testCase "A question that does not arise fails a condition, and leaves no row open" $ do
+      policy <- policyOf [ wardenRow "p" W.Permit [W.EligibilityIn (W.Substantive :| [W.Vacuous])]
+                         , wardenRow "c" W.Forbid [W.CohortIn (W.Dominated :| [])] ]
+      let decision = W.decide policy (standingAs W.Rejected)
+      rowStates decision @?= [("p", W.DoesNotApply), ("c", W.DoesNotApply)]
+      decision.ruling    @?= W.Undetermined W.NoRowApplies
+
+  , testCase "A subject assessed under a standard the policy does not list is out of scope, and no row is examined" $ do
+      policy <- policyOf [ wardenRow "p" W.Permit [W.StandingIn (W.Eligible :| [])] ]
+      let elsewhere = W.decide policy plainCase { W.standards = [named "S-1", named "S-2"] }
+      elsewhere.ruling @?= W.OutOfScope
+      elsewhere.rows   @?= []
+
+  , testCase "A brief holds the rows that made the ruling, and the questions they asked" $ do
+      policy <- policyOf
+        [ wardenRow "1" (W.Refer "the board") [W.CohortIn (W.OnlyCandidate :| [])]
+        , wardenRow "2" (W.Refer "the head rigger") [W.FlagIn "nobody-recorded" (W.FlagFired :| [])]
+        , wardenRow "3" W.Permit [W.FlagIn "another" (W.FlagFired :| [])]
+        , wardenRow "4" W.Permit [W.StandingIn (W.Eligible :| []), W.InputsIn (W.Complete :| [])] ]
+      let chosen = W.brief (W.decide policy plainCase)
+      -- Row 3 is open, and could not have changed a referral: it is left out.
+      [ one.row.id | one <- chosen.rows ] @?= ["1", "2", "4"]
+      chosen.questions @?= [W.AskStanding, W.AskCohort, W.AskFlag "nobody-recorded", W.AskInputs]
+  ]
+
+minimalPolicy :: ByteString
+minimalPolicy =
+  "{\"policy\":\"warden-policy/v1\",\"act\":\"accept\",\"standards\":[{\"sha256\":\""
+    <> encodeUtf8 (digestHex (named "S-1")) <> "\"}],\"rows\":["
+    <> "{\"id\":\"r\",\"outcome\":\"refer\",\"to\":\"maintainer\",\"when\":{\"flags\":{\"thin\":[\"fired\",\"not_evaluated\"]},\"standing\":[\"eligible\"]}}"
+    <> "]}"
+
+wardenPolicies :: TestTree
+wardenPolicies = testGroup "The Warden: policies"
+  [ testCase "A policy is read into rows, with its conditions in a fixed order" $
+      WirePolicy.decode minimalPolicy @?= Right WirePolicy.Written
+        { act = "accept", standards = [named "S-1"]
+        , rows = [ W.Row { id = "r", outcome = W.Refer "maintainer", note = Nothing
+                         , conditions = [ W.StandingIn (W.Eligible :| [])
+                                        , W.FlagIn "thin" (W.FlagFired :| [W.FlagNotEvaluated]) ] } ] }
+
+  , testCase "The worked example's policy is admitted" $ do
+      onPaper <- either (assertFailure . Text.unpack) pure . WirePolicy.decode =<< BS.readFile policyFile
+      standard <- BS.readFile standardFile
+      onPaper.standards @?= [digestOf standard]
+      map (.id) onPaper.rows @?= ["1", "2", "3", "4", "5", "6"]
+      isRight (W.admit onPaper.act onPaper.standards onPaper.rows) @?= True
+
+  , testCase "A policy is read strictly" $ do
+      let altered =
+            [ replaceText "warden-policy/v1" "warden-policy/v2" minimalPolicy
+            , replaceText "\"act\":\"accept\"," "" minimalPolicy
+            , replaceText "\"act\":\"accept\"," "\"act\":\"accept\",\"default\":\"permit\"," minimalPolicy
+            , replaceText "\"outcome\":\"refer\"" "\"outcome\":\"accept\"" minimalPolicy
+            , replaceText "\"outcome\":\"refer\"" "\"outcome\":\"permit\"" minimalPolicy    -- a permit is to nobody
+            , replaceText ",\"to\":\"maintainer\"" "" minimalPolicy                        -- a referral is to somebody
+            , replaceText "[\"eligible\"]" "[\"accepted\"]" minimalPolicy                  -- not an answer to that question
+            , replaceText "[\"eligible\"]" "[\"fired\"]" minimalPolicy                     -- an answer to another question
+            , replaceText "[\"eligible\"]" "[]" minimalPolicy                              -- satisfied by nothing
+            , replaceText "[\"eligible\"]" "\"eligible\"" minimalPolicy
+            , replaceText "\"standing\":" "\"not_standing\":" minimalPolicy                -- there is no "not"
+            , replaceText "\"standing\":" "\"otherwise\":" minimalPolicy                   -- and no "otherwise"
+            , replaceText "\"when\":{" "\"when\":{\"standing\":[\"rejected\"]," minimalPolicy -- a repeated key
+            , replaceText "\"sha256\":\"" "\"sha256\":\"zz" minimalPolicy
+            ]
+      isRight (WirePolicy.decode minimalPolicy) @?= True
+      filter (isRight . WirePolicy.decode) altered @?= []
+      filter (== minimalPolicy) altered @?= []
+
+  , testCase "Admission refuses a policy that could not mean what it says" $ do
+      let asks  = [W.StandingIn (W.Eligible :| [])]
+          one   = wardenRow "one" W.Permit asks
+          refusedWith rows standards = either NE.toList (const []) (W.admit "accept" standards rows)
+      refusedWith [one] []                                   @?= [W.NoStandards]
+      refusedWith [] [named "S-1"]                           @?= [W.NoRows]
+      refusedWith [one, wardenRow "one" W.Forbid asks] [named "S-1"] @?= [W.DuplicateRow "one"]
+      -- A row that asks nothing would rule the same way whatever the case.
+      refusedWith [wardenRow "any" W.Permit []] [named "S-1"] @?= [W.UnconditionalRow "any"]
+      refusedWith [wardenRow "twice" W.Permit (asks ++ [W.StandingIn (W.Rejected :| [])])] [named "S-1"]
+        @?= [W.RepeatedQuestion "twice" W.AskStanding]
+      refusedWith [wardenRow "nobody" (W.Refer "") asks] [named "S-1"] @?= [W.UnnamedParty "nobody"]
+      refusedWith [wardenRow "" W.Permit asks] [named "S-1"]  @?= [W.UnnamedRow]
+  ]
+
+-- By hand: the seven coils under the board's standing orders ------------------------------
+
+policyFile :: FilePath
+policyFile = "fixtures/by-hand/policy.json"
+
+sevenCoils :: IO [ByteString]
+sevenCoils = mapM coilDossier ["A", "B", "C", "D", "E", "F", "G"]
+
+-- P-1, revised, asked about one coil.
+deciding :: (ByteString -> ByteString) -> String -> Maybe String -> [ByteString] -> IO W.Decided
+deciding revise coil reference dossiers = do
+  policy <- revise <$> BS.readFile policyFile
+  let result = W.decideDocuments W.Documents
+        { subject = Text.pack ("coil-" ++ coil), reference = fmap (Text.pack . ("coil-" ++)) reference
+        , policy = policy, dossiers = dossiers }
+  case result of
+    W.Made made    -> pure made
+    W.NotMade none -> assertFailure ("no decision: " ++ show none.obstacles)
+
+underP1 :: String -> [ByteString] -> IO W.Decided
+underP1 coil = deciding (\policy -> policy) coil Nothing
+
+applying :: W.Decided -> [Text]
+applying made = [ one.row.id | one <- made.decision.rows, one.state == W.Applies ]
+
+openRows :: W.Decided -> [Text]
+openRows made = [ one.row.id | one <- made.decision.rows, one.state == W.Open ]
+
+-- P-1 with one more row.
+withRow :: Text -> ByteString -> ByteString
+withRow row = replaceText "\n  ] }" (",\n    " <> row <> "\n  ] }")
+
+-- P-1 without its permit.
+withoutRow6 :: ByteString -> ByteString
+withoutRow6 policy = encodeUtf8 (fst (Text.breakOn ",\n    { \"id\": \"6\"" (decodeUtf8 policy)) <> "\n  ] }\n")
+
+row7, row8, row9 :: Text
+row7 = "{ \"id\": \"7\", \"outcome\": \"forbid\", \"when\": { \"flags\": { \"frayed\": [\"fired\"] } } }"
+row8 = "{ \"id\": \"8\", \"outcome\": \"permit\", \"when\": { \"flags\": { \"frayed\": [\"not_fired\"] } } }"
+row9 = "{ \"id\": \"9\", \"outcome\": \"refer\", \"to\": \"the stores officer\", \"when\": { \"standing\": [\"eligible\"], \"flags\": { \"frayed\": [\"fired\"] } } }"
+
+stoppedBy :: Text -> W.Ruling
+stoppedBy row = W.Undetermined (W.NotSettled (row :| []))
+
+wardenByHand :: TestTree
+wardenByHand = testGroup "The Warden: by hand (warden.md, the seven coils)"
+  [ testCase "The seven coils under P-1" $ do
+      seven <- sevenCoils
+      made  <- mapM (`underP1` seven) ["A", "B", "C", "D", "E", "F", "G"]
+      map applying made @?= [["4", "5"], ["4"], ["3", "5"], ["3", "5"], ["1"], ["1"], ["2"]]
+      map (\one -> one.decision.ruling) made @?=
+        [ W.Referred ("the board" :| ["the head rigger"]) []
+        , W.Referred ("the board" :| []) []
+        , W.Forbidden, W.Forbidden
+        , W.Forbidden, W.Forbidden
+        , W.Referred ("the stores officer" :| []) [] ]
+      map openRows made @?= replicate 7 []
+
+  , testCase "Turning the handle" $ do
+      aloneB    <- underP1 "B" =<< mapM coilDossier ["B"]
+      aloneA    <- underP1 "A" =<< mapM coilDossier ["A"]
+      elsewhere <- underP1 "A" =<< mapM revised ["A"]
+      struck    <- deciding withoutRow6 "B" Nothing =<< mapM coilDossier ["B"]
+      both      <- underP1 "G" =<< ((:) <$> retestG "29" <*> sevenCoils)
+      -- B is the only candidate and no flag fired.
+      (applying aloneB, aloneB.decision.ruling) @?= (["6"], W.Permitted)
+      -- Refer beats permit.
+      (applying aloneA, aloneA.decision.ruling) @?= (["5", "6"], W.Referred ("the head rigger" :| []) [])
+      -- P-1 does not list the revised standard.
+      elsewhere.decision.ruling @?= W.OutOfScope
+      elsewhere.decision.rows   @?= []
+      -- Silence is never assent.
+      struck.decision.ruling @?= W.Undetermined W.NoRowApplies
+      -- Divided is an answer, and no row asks for it.
+      both.found.standing  @?= W.Established W.Divided
+      both.decision.ruling @?= W.Undetermined W.NoRowApplies
+
+  , testCase "What is not established: a flag the standard does not have" $ do
+      seven  <- sevenCoils
+      aloneB <- mapM coilDossier ["B"]
+      a7 <- deciding (withRow row7) "A" Nothing seven
+      c7 <- deciding (withRow row7) "C" Nothing seven
+      g8 <- deciding (withRow row8) "G" Nothing seven
+      b8 <- deciding (withRow row8) "B" Nothing aloneB
+      b8struck <- deciding (withRow row8 . withoutRow6) "B" Nothing aloneB
+      b9 <- deciding (withRow row9) "B" Nothing aloneB
+      g9 <- deciding (withRow row9) "G" Nothing seven
+      Map.lookup "frayed" a7.found.flags @?= Nothing
+      W.flagOf "frayed" a7.found @?= W.NotEstablished W.NoSuchRule
+      -- Row 7 could forbid, so the referral does not stand.
+      (applying a7, openRows a7, a7.decision.ruling) @?= (["4", "5"], ["7"], stoppedBy "7")
+      -- Nothing row 7 could come to changes a forbidding.
+      (applying c7, openRows c7, c7.decision.ruling) @?= (["3", "5"], ["7"], W.Forbidden)
+      -- An open permit row cannot outrank a referral, or a permit already given.
+      (openRows g8, g8.decision.ruling) @?= (["8"], W.Referred ("the stores officer" :| []) [])
+      (openRows b8, b8.decision.ruling) @?= (["8"], W.Permitted)
+      b8struck.decision.ruling @?= stoppedBy "8"
+      -- Row 9 could refer, so the permit does not stand.
+      (applying b9, b9.decision.ruling) @?= (["6"], stoppedBy "9")
+      -- G is not eligible: the flag could not have made row 9 apply.
+      (openRows g9, g9.decision.ruling) @?= ([], W.Referred ("the stores officer" :| []) [])
+
+  , testCase "An answer that looks like an unknown: coil D's handling was never graded" $ do
+      aloneD   <- mapM coilDossier ["D"]
+      careless <- deciding (replaceText "\"heavy\": [\"fired\"]" "\"stiff\": [\"fired\"]") "D" Nothing aloneD
+      careful  <- deciding (replaceText "\"heavy\": [\"fired\"]" "\"stiff\": [\"fired\", \"not_evaluated\"]") "D" Nothing aloneD
+      W.flagOf "stiff" careless.found @?= W.Established W.FlagNotEvaluated
+      (applying careless, openRows careless, careless.decision.ruling) @?= (["6"], [], W.Permitted)
+      (applying careful, careful.decision.ruling) @?= (["5", "6"], W.Referred ("the head rigger" :| []) [])
+  ]
+
+-- Coil G retested and reweighed until it matches B on both axes.
+matchingB :: IO ByteString
+matchingB = variantDossier (\standard -> standard) revise "G"
+  where
+    revise "tensile"  = replaceText "inconclusive" "satisfied" . replaceText "19" "27"
+    revise "weighing" = replaceText "55" "58"
+    revise _          = \report -> report
+
+-- Any coil under the standard with no axes at all.
+withoutAxes :: String -> IO ByteString
+withoutAxes = variantDossier
+  (\standard -> encodeUtf8 (fst (Text.breakOn "\"axes\": [" (decodeUtf8 standard)) <> "\"axes\": [] }\n"))
+  (\_ report -> report)
+
+-- How a coil stands, whatever the policy rules.
+standingOf :: String -> Maybe String -> [ByteString] -> IO W.Case
+standingOf coil reference dossiers = (.found) <$> deciding (\policy -> policy) coil reference dossiers
+
+wardenAnswers :: TestTree
+wardenAnswers = testGroup "The Warden: what a policy may ask, read off Assay's results"
+  [ testCase "Standing and eligibility are Assay's" $ do
+      seven  <- sevenCoils
+      cases  <- mapM (\coil -> standingOf coil Nothing seven) ["A", "D", "E", "G"]
+      map (.standing) cases @?= map W.Established [W.Eligible, W.Eligible, W.Rejected, W.Unresolved]
+      map (.eligibility) cases @?= [W.Established W.Substantive, W.Established W.Substantive, W.DoesNotArise, W.DoesNotArise]
+      -- An axis on the panel, which D has no report from: D cannot be placed.
+      graded <- mapM withGradeAxis ["A", "B", "D"]
+      ungraded <- standingOf "D" Nothing graded
+      (ungraded.standing, ungraded.eligibility, ungraded.cohort)
+        @?= (W.Established W.Unplaced, W.Established W.Substantive, W.DoesNotArise)
+
+  , testCase "In the cohort: on the front, dominated, alone" $ do
+      seven  <- sevenCoils
+      places <- mapM (\coil -> (.cohort) <$> standingOf coil Nothing seven) ["A", "B", "C", "D", "E", "G"]
+      places @?= [ W.Established W.OnFrontWithOthers, W.Established W.OnFrontWithOthers
+                 , W.Established W.Dominated, W.Established W.Dominated
+                 , W.DoesNotArise, W.DoesNotArise ]
+      withoutB <- mapM coilDossier ["A", "C", "D", "E", "F"]
+      alone    <- standingOf "A" Nothing withoutB
+      alone.cohort @?= W.Established W.AloneOnFront
+
+  , testCase "Three ways of not being ranked, kept apart" $ do
+      -- No competitor at all: the others are rejected or unresolved.
+      only    <- standingOf "B" Nothing =<< mapM coilDossier ["B", "E", "F", "G"]
+      -- Competitors, and none in its partition: the slip axis does not apply to D.
+      split   <- mapM revised ["A", "B", "C", "D"]
+      apart   <- standingOf "D" Nothing split
+      beside  <- standingOf "A" Nothing split
+      -- Competitors on the same footing, and nothing to measure them by.
+      bare    <- mapM withoutAxes ["A", "B", "C"]
+      nothing <- standingOf "A" Nothing bare
+      map (.cohort) [only, apart, beside, nothing]
+        @?= map W.Established [W.OnlyCandidate, W.SetApart, W.OnFrontWithOthers, W.Unranked]
+
+  , testCase "Against the reference: ahead, behind, mixed, level" $ do
+      seven <- sevenCoils
+      level <- (: seven) <$> matchingB
+      -- Nothing changes with the cohort: the two are taken alone.
+      answers <- sequence
+        [ standingOf "A" (Just "C") seven, standingOf "C" (Just "A") seven
+        , standingOf "A" (Just "B") seven, standingOf "A" (Just "C") =<< mapM coilDossier ["A", "C"] ]
+      map (.reference) answers @?= map W.Established [W.Ahead, W.Behind, W.Mixed, W.Ahead]
+      map (.comparedOn) answers @?= replicate 4 ["mass", "strength"]
+      map (.notCompared) answers @?= replicate 4 Nothing
+      -- G, retested, matches B on both axes. They are level, not the same.
+      alike <- standingOf "G" (Just "B") =<< ((: []) <$> matchingB) <> mapM coilDossier ["B"]
+      (alike.reference, alike.comparedOn) @?= (W.Established W.Level, ["mass", "strength"])
+      length level @?= 8
+
+  , testCase "Where each stands against the other is read off the explanation" $ do
+      seven <- sevenCoils
+      sides <- mapM (\(coil, other) -> do
+                 made <- deciding (\policy -> policy) coil (Just other) seven
+                 pure (fmap (\two -> (two.ahead, two.behind, two.equal)) made.materials.pair))
+               [("A", "C"), ("C", "A"), ("A", "B"), ("B", "A")]
+      sides @?=
+        [ Just (["strength"], [], ["mass"])   -- 76 and 76.0 are the same number
+        , Just ([], ["strength"], ["mass"])
+        , Just (["strength"], ["mass"], [])
+        , Just (["mass"], ["strength"], []) ]
+
+  , testCase "Level on no axes is not level, and every reason for no comparison is kept" $ do
+      seven  <- sevenCoils
+      bare   <- mapM withoutAxes ["A", "B"]
+      split  <- mapM revised ["A", "D"]
+      graded <- mapM withGradeAxis ["A", "D"]
+      mixed  <- (++) <$> mapM coilDossier ["A"] <*> mapM revised ["B"]
+      reasons <- mapM (\(coil, reference, dossiers) -> standingOf coil reference dossiers)
+        [ ("A", Nothing, seven)          -- none was named
+        , ("A", Just "Z", seven)         -- no dossier is about it
+        , ("A", Just "E", seven)         -- the reference was rejected
+        , ("G", Just "A", seven)         -- the subject is unresolved
+        , ("A", Just "B", mixed)         -- assessed under different standards
+        , ("A", Just "D", graded)        -- an axis is not established for D
+        , ("A", Just "D", split)         -- an axis applies to one and not the other
+        , ("A", Just "B", bare)          -- nothing to compare them on
+        ]
+      map (.reference) reasons @?= replicate 8 (W.Established W.NotCompared)
+      map (.notCompared) reasons @?= map Just
+        [ W.NoReference, W.ReferenceAbsent, W.NotEligible, W.NotEligible
+        , W.DifferentQuestions, W.NotPlaced, W.DifferentAxesApply, W.NoAxisApplies ]
+      map (.comparedOn) reasons @?= replicate 8 []
+
+  , testCase "A flag is read from every dossier about the subject, and none is preferred" $ do
+      seven    <- sevenCoils
+      a        <- standingOf "A" Nothing seven
+      d        <- standingOf "D" Nothing seven
+      a.flags @?= Map.fromList [("heavy", W.Established W.FlagFired), ("stiff", W.Established W.FlagNotFired)]
+      d.flags @?= Map.fromList [("heavy", W.Established W.FlagFired), ("stiff", W.Established W.FlagNotEvaluated)]
+      -- A terminal rule is not a flag.
+      W.flagOf "too-weak" a @?= W.NotEstablished W.NoSuchRule
+      -- A weighed again, lighter: both dossiers are eligible, they differ, and so does `heavy`.
+      lighter  <- variantDossier (\standard -> standard) (\bench -> if bench == "weighing" then replaceText "76" "70" else \report -> report) "A"
+      twice    <- standingOf "A" Nothing (lighter : seven)
+      twice.standing @?= W.Established W.Divided
+      W.flagOf "heavy" twice @?= W.NotEstablished W.DossiersDiffer
+      W.flagOf "stiff" twice @?= W.Established W.FlagNotFired
+
+  , testCase "A subject assessed under two standards has no single answer to anything" $ do
+      first  <- mapM coilDossier ["A", "B"]
+      second <- mapM revised ["A"]
+      standard <- BS.readFile standardFile
+      twice  <- standingOf "A" (Just "B") (first ++ second)
+      length twice.standards @?= 2
+      (digestOf standard `elem` twice.standards) @?= True
+      twice.standing    @?= W.NotEstablished W.SeveralQuestions
+      twice.eligibility @?= W.NotEstablished W.SeveralQuestions
+      twice.cohort      @?= W.NotEstablished W.SeveralQuestions
+      twice.reference   @?= W.NotEstablished W.SeveralQuestions
+      W.flagOf "heavy" twice @?= W.NotEstablished W.SeveralQuestions
+      twice.inputs      @?= W.Established W.Complete
+
+  , testCase "A dossier that cannot be used makes the inputs incomplete, and nothing else" $ do
+      seven <- sevenCoils
+      spoiled <- standingOf "A" Nothing ("not a dossier" : seven)
+      whole   <- standingOf "A" Nothing seven
+      spoiled.inputs @?= W.Established W.Incomplete
+      spoiled { W.inputs = whole.inputs } @?= whole
+  ]
+
+wardenDocuments :: TestTree
+wardenDocuments = testGroup "The Warden: from documents to a decision"
+  [ testCase "A decision is a pure function of its documents: order and copies change no byte" $ do
+      seven  <- sevenCoils
+      policy <- BS.readFile policyFile
+      let asking dossiers = W.Documents { subject = "coil-A", reference = Just "coil-B", policy = policy, dossiers = dossiers }
+          decision = WireDecision.encode . W.decideDocuments . asking
+          briefing = WireBrief.encode . W.decideDocuments . asking
+      decision (reverse seven)        @?= decision seven
+      decision (seven ++ take 3 seven) @?= decision seven
+      briefing (reverse seven)        @?= briefing seven
+
+  , testCase "No decision is not an undetermined one" $ do
+      seven  <- sevenCoils
+      policy <- BS.readFile policyFile
+      let obstaclesTo subject reference policyBytes dossiers =
+            case W.decideDocuments W.Documents { subject = subject, reference = reference, policy = policyBytes, dossiers = dossiers } of
+              W.Made _       -> []
+              W.NotMade none -> NE.toList none.obstacles
+      obstaclesTo "coil-A" Nothing policy seven @?= []
+      obstaclesTo "coil-Z" Nothing policy seven @?= [W.NoDossierAboutSubject]
+      obstaclesTo "coil-A" Nothing policy ["not a dossier"] @?= [W.NoDossierAboutSubject]
+      obstaclesTo "coil-A" (Just "coil-A") policy seven @?= [W.ReferenceIsSubject]
+      obstaclesTo "coil-A" Nothing (policy <> "x") seven @?= [W.PolicyUnreadable "content after the end of the document"]
+      obstaclesTo "coil-A" Nothing (replaceText "\"when\": { \"standing\": [\"rejected\"] }" "\"when\": {}" policy) seven
+        @?= [W.PolicyRefused (W.UnconditionalRow "1" :| [])]
+      -- Every obstacle is reported, not only the first.
+      length (obstaclesTo "coil-Z" Nothing "{}" seven) @?= 2
+
+  , testCase "The decision on the wire: a ruling, the case once, and one record per row" $ do
+      seven  <- sevenCoils
+      policy <- BS.readFile policyFile
+      let bytes = WireDecision.encode (W.decideDocuments W.Documents
+                    { subject = "coil-A", reference = Just "coil-B", policy = policy, dossiers = seven })
+      value <- either (assertFailure . Text.unpack) pure (strictValue (LazyBytes.toStrict bytes))
+      sort (keysOf value) @?= sort
+        [ "decision", "outcome", "policy", "act", "subject", "reference", "dossiers"
+        , "ruling", "to", "possibly", "case", "rows" ]
+      (value .> "ruling", value .> "to")
+        @?= (J.String "referred", J.toJSON ["the board" :: Text, "the head rigger"])
+      value .> "case" .> "against_reference"
+        @?= J.object [ ("answer", J.String "mixed"), ("axes", J.toJSON ["mass" :: Text, "strength"]) ]
+      -- Only the flags the policy asks about are written.
+      value .> "case" .> "flags" @?= J.object [ ("heavy", J.object [("answer", J.String "fired")]) ]
+      -- One record per row, in the policy's order.
+      [ row .> "id" | J.Array rows <- [value .> "rows"], row <- toList rows ]
+        @?= map J.String ["1", "2", "3", "4", "5", "6"]
+
+  , testCase "The brief for G: who was asked, and the requirement, the report and its source" $ do
+      seven  <- sevenCoils
+      policy <- BS.readFile policyFile
+      let bytes = WireBrief.encode (W.decideDocuments W.Documents
+                    { subject = "coil-G", reference = Nothing, policy = policy, dossiers = seven })
+          text  = decodeUtf8 (LazyBytes.toStrict bytes)
+          has needle = Text.isInfixOf needle text
+      value <- either (assertFailure . Text.unpack) pure (strictValue (LazyBytes.toStrict bytes))
+      sort (keysOf value) @?= sort
+        [ "brief", "outcome", "policy", "act", "subject", "dossiers"
+        , "ruling", "to", "possibly", "case", "rows", "look_at" ]
+      filter (not . has)
+        [ "\"to\":[\"the stores officer\"]"
+        , "\"look_at\":[{\"question\":\"standing\",\"answer\":\"unresolved\""
+        , "\"owed\":[{\"probe\":\"tensile\",\"status\":\"undischarged\",\"reasons\":[{\"reason\":\"inconclusive\"}]}]"
+        , "\"source\":\"lab:pull-frame\""
+        , "\"finding\":\"inconclusive\"" ]
+        @?= []
+      -- The brief for A shows the author's note beside the row, and the rival.
+      let forA = decodeUtf8 (LazyBytes.toStrict (WireBrief.encode (W.decideDocuments W.Documents
+                   { subject = "coil-A", reference = Nothing, policy = policy, dossiers = seven })))
+      filter (not . (`Text.isInfixOf` forA))
+        [ "\"note\":\"Is the extra weight acceptable on the long pitches?\""
+        , "\"rivals\":[{\"subject\":\"coil-B\",\"ahead_on\":[\"strength\"],\"behind_on\":[\"mass\"]}]"
+        , "{\"question\":\"flag\",\"flag\":\"heavy\",\"answer\":\"fired\""
+        , "\"observations\":{\"mass.g_per_m\":76}" ]
+        @?= []
+
+  , testCase "Every question has its exhibit, quoted as the dossier or the explanation writes it" $ do
+      seven    <- sevenCoils
+      standard <- BS.readFile standardFile
+      let -- P-1 written against another standard instead.
+          against other = replaceText (digestHex (digestOf standard)) (digestHex (digestOf other))
+          briefFor revise coil reference dossiers = do
+            made <- deciding revise coil reference dossiers
+            pure (decodeUtf8 (LazyBytes.toStrict (WireBrief.encode (W.Made made))))
+          lacking text = filter (not . (`Text.isInfixOf` text))
+          comparing = withRow "{ \"id\": \"c\", \"outcome\": \"refer\", \"to\": \"the board\", \"when\": { \"against_reference\": [\"mixed\", \"behind\", \"not_compared\"] } }"
+          counting  = withRow "{ \"id\": \"i\", \"outcome\": \"refer\", \"to\": \"the clerk\", \"when\": { \"inputs\": [\"incomplete\"] } }"
+          placing   = withRow "{ \"id\": \"s\", \"outcome\": \"refer\", \"to\": \"the board\", \"when\": { \"standing\": [\"unplaced\"], \"cohort\": [\"set_apart\"] } }"
+                    . withRow "{ \"id\": \"a\", \"outcome\": \"refer\", \"to\": \"the board\", \"when\": { \"cohort\": [\"set_apart\"] } }"
+      -- Dominated: what dominates it, and where.
+      dominated <- briefFor (\policy -> policy) "C" Nothing seven
+      lacking dominated
+        [ "{\"question\":\"cohort\",\"answer\":\"dominated\",\"axes\":[\"mass\",\"strength\"]"
+        , "\"dominated_by\":[{\"subject\":\"coil-A\",\"better_on\":[\"strength\"],\"equal_on\":[\"mass\"]}]" ] @?= []
+      -- Rejected: the terminal rule that fired, and its probe's entry.
+      rejected <- briefFor (\policy -> policy) "F" Nothing seven
+      lacking rejected
+        [ "\"classification\":\"reject\",\"fired\":[{\"id\":\"too-weak\",\"probe\":\"tensile\",\"role\":\"terminal\",\"outcome\":\"fired\"}]"
+        , "\"probes\":[{\"id\":\"tensile\",\"evidence\":{\"status\":\"admitted\"" ] @?= []
+      -- Eligibility: every requirement, and how it was discharged.
+      alone <- briefFor (\policy -> policy) "D" Nothing =<< mapM coilDossier ["D"]
+      lacking alone
+        [ "{\"question\":\"eligibility\",\"answer\":\"substantive\""
+        , "{\"probe\":\"sheath-slip\",\"status\":\"discharged\",\"by\":\"inapplicability\"}"
+        , "{\"question\":\"cohort\",\"answer\":\"only_candidate\"" ] @?= []
+      -- The reference: both sets of values, and where each is ahead.
+      mixed <- briefFor comparing "A" (Just "B") seven
+      lacking mixed
+        [ "{\"question\":\"against_reference\",\"answer\":\"mixed\",\"reference\":\"coil-B\",\"axes\":[\"mass\",\"strength\"]"
+        , "\"ahead_on\":[\"strength\"],\"behind_on\":[\"mass\"],\"equal_on\":[]" ] @?= []
+      absent <- briefFor comparing "A" (Just "Z") seven
+      lacking absent [ "\"answer\":\"not_compared\",\"reference\":\"coil-Z\",\"reason\":\"reference_absent\"}" ] @?= []
+      -- The inputs: what could not be used.
+      spoiled <- briefFor counting "A" Nothing ("not a dossier" : seven)
+      lacking spoiled [ "{\"question\":\"inputs\",\"answer\":\"incomplete\",\"unusable\":[{\"sha256\":\"", "\"reason\":\"unreadable\"" ] @?= []
+      -- Set apart: the others, which are not in its partition.
+      revisedBytes <- pure (revisedStandard standard)
+      apart <- briefFor (placing . against revisedBytes) "D" Nothing =<< mapM revised ["A", "B", "C", "D"]
+      lacking apart [ "{\"question\":\"cohort\",\"answer\":\"set_apart\",\"axes\":[\"mass\",\"strength\"]", "\"set_apart_from\":[\"coil-A\",\"coil-B\",\"coil-C\"]" ] @?= []
+      -- Out of scope: nothing was asked, and the standards are what to look at.
+      elsewhere <- briefFor (\policy -> policy) "A" Nothing =<< mapM revised ["A"]
+      lacking elsewhere
+        [ "\"ruling\":\"out_of_scope\",\"case\":{\"standards\":[{\"sha256\":\"" <> digestHex (digestOf revisedBytes) <> "\"}]},\"rows\":[]"
+        , "\"look_at\":[{\"question\":\"standard\",\"policy_lists\":[{\"sha256\":\"" <> digestHex (digestOf standard) <> "\"}]}]" ] @?= []
+      -- A flag nobody recorded: the brief says so, and shows the row it left open.
+      unknown <- briefFor (withRow row7) "A" Nothing seven
+      lacking unknown
+        [ "\"ruling\":\"undetermined\",\"cause\":\"not_established\",\"open\":[\"7\"]"
+        , "{\"question\":\"flag\",\"flag\":\"frayed\",\"not_established\":\"no_such_rule\"" ] @?= []
+
+  , testCase "One line for whoever is watching, and a document either way" $ do
+      seven  <- sevenCoils
+      policy <- BS.readFile policyFile
+      let asking subject revise = W.decideDocuments W.Documents
+            { subject = subject, reference = Nothing, policy = revise policy, dossiers = seven }
+      map Warden.summary
+        [ asking "coil-A" (\written' -> written'), asking "coil-C" (\written' -> written')
+        , asking "coil-A" (withRow row7), asking "coil-B" (withRow row9 . withoutRow6 . withRow row8)
+        , asking "coil-Z" (\written' -> written') ]
+        @?= [ "coil-A: referred to the board, the head rigger"
+            , "coil-C: forbidden"
+            , "coil-A: undetermined (not established; open: 7)"
+            -- Row 4 applies, and row 9 is open: a possible recipient, kept apart.
+            , "coil-B: referred to the board (and possibly the stores officer)"
+            , "no decision (1 obstacle(s); see the document)" ]
+      let none    = asking "coil-Z" (replaceText "\"when\": { \"standing\": [\"rejected\"] }" "\"when\": {}")
+          written' = decodeUtf8 (LazyBytes.toStrict (WireDecision.encode none))
+      filter (not . (`Text.isInfixOf` written'))
+        [ "\"outcome\":\"not_decided\""
+        , "{\"obstacle\":\"policy_refused\",\"problems\":[{\"problem\":\"unconditional_row\",\"row\":\"1\"}]}"
+        , "{\"obstacle\":\"no_dossier_about_subject\"}" ] @?= []
+      Text.isPrefixOf "{\"brief\":\"warden-brief/v1\",\"outcome\":\"not_decided\"" (decodeUtf8 (LazyBytes.toStrict (WireBrief.encode none))) @?= True
+
+  , testCase "The Warden's command line" $ do
+      let given = ["--policy", "p.json", "--subject", "coil-A", "a.json", "--against", "coil-B", "b.json"]
+          asked = Warden.Options { policy = "p.json", subject = "coil-A", against = Just "coil-B", output = Nothing, dossiers = ["a.json", "b.json"] }
+      Warden.parseArguments ("decide" : given) @?= Right (Warden.Decide asked)
+      Warden.parseArguments ("brief" : given ++ ["-o", "out.json"]) @?= Right (Warden.WriteBrief asked { Warden.output = Just "out.json" })
+      Warden.parseArguments ["help"] @?= Right Warden.Help
+      filter (isRight . Warden.parseArguments)
+        [ [], ["gate"], ["decide"]
+        , ["decide", "--subject", "s", "a.json"]                                      -- no policy
+        , ["decide", "--policy", "p.json", "a.json"]                                  -- no subject
+        , ["decide", "--policy", "p.json", "--subject", "s"]                          -- no dossier
+        , ["decide", "--policy", "p.json", "--subject", "s", "--against", "s", "a.json"]
+        , ["decide", "--policy", "p.json", "--subject", "s", "--fail-on", "forbidden", "a.json"]
+        ]
+        @?= []
+  ]
+
+-- Properties ------------------------------------------------------------------------------
+
+genFinding :: (Bounded a, Enum a) => Gen (W.Finding a)
+genFinding = frequency
+  [ (6, W.Established <$> elements [minBound .. maxBound])
+  , (1, pure W.DoesNotArise)
+  , (2, W.NotEstablished <$> elements [minBound .. maxBound]) ]
+
+flagNames :: [Text]
+flagNames = ["f", "g"]
+
+genWardenCase :: Gen W.Case
+genWardenCase = do
+  standing    <- genFinding
+  eligibility <- genFinding
+  cohort      <- genFinding
+  reference   <- genFinding
+  recorded    <- sublistOf flagNames
+  flags       <- mapM (\name -> (,) name <$> genFinding) recorded
+  inputs      <- genFinding
+  pure plainCase
+    { W.standing = standing, W.eligibility = eligibility, W.cohort = cohort, W.reference = reference
+    , W.flags = Map.fromList flags, W.inputs = inputs }
+
+-- The same case with every unknown settled one way or another.
+genSettled :: W.Case -> Gen W.Case
+genSettled found = do
+  standing    <- settle found.standing
+  eligibility <- settle found.eligibility
+  cohort      <- settle found.cohort
+  reference   <- settle found.reference
+  flags       <- mapM (\name -> (,) name <$> settle (W.flagOf name found)) flagNames
+  inputs      <- settle found.inputs
+  pure found
+    { W.standing = standing, W.eligibility = eligibility, W.cohort = cohort, W.reference = reference
+    , W.flags = Map.fromList flags, W.inputs = inputs }
+  where
+    settle :: (Bounded a, Enum a) => W.Finding a -> Gen (W.Finding a)
+    settle (W.NotEstablished _) = oneof [ W.Established <$> elements [minBound .. maxBound], pure W.DoesNotArise ]
+    settle settled              = pure settled
+
+genAnswers :: (Bounded a, Enum a) => Gen (NonEmpty a)
+genAnswers = (\answers -> NE.fromList answers) <$> (sublistOf [minBound .. maxBound] `suchThat` (not . null))
+
+genWardenRow :: Gen W.Outcome -> Text -> Gen W.Row
+genWardenRow genOutcome name = do
+  outcome    <- genOutcome
+  conditions <- (sublistOf =<< sequence
+    [ W.StandingIn <$> genAnswers, W.EligibilityIn <$> genAnswers, W.CohortIn <$> genAnswers
+    , W.ReferenceIn <$> genAnswers, W.FlagIn "f" <$> genAnswers, W.FlagIn "g" <$> genAnswers
+    , W.InputsIn <$> genAnswers ]) `suchThat` (not . null)
+  pure (wardenRow name outcome conditions)
+
+genAnyOutcome :: Gen W.Outcome
+genAnyOutcome = elements [W.Permit, W.Permit, W.Forbid, W.Refer "x", W.Refer "y"]
+
+genRows :: Gen [W.Row]
+genRows = do
+  count <- choose (1, 5 :: Int)
+  mapM (\index -> genWardenRow genAnyOutcome (Text.pack ("row" ++ show index))) [1 .. count]
+
+admitting :: [W.Row] -> (W.AdmittedPolicy -> Property) -> Property
+admitting rows check =
+  either (\problems -> counterexample (show problems) False) check (W.admit "accept" [named "S-1"] rows)
+
+kindOf :: W.Ruling -> String
+kindOf W.OutOfScope       = "out of scope"
+kindOf W.Forbidden        = "forbidden"
+kindOf (W.Referred _ _)   = "referred"
+kindOf W.Permitted        = "permitted"
+kindOf (W.Undetermined _) = "undetermined"
+
+wardenProperties :: TestTree
+wardenProperties = testGroup "The Warden: properties of a decision"
+  [ testProperty "A ruling does not rest on anything unknown: settle every unknown, and it stands" $
+      forAll genRows $ \rows -> forAll genWardenCase $ \found -> forAll (genSettled found) $ \settled ->
+        admitting rows $ \policy ->
+          let before = (W.decide policy found).ruling
+              after  = (W.decide policy settled).ruling
+          in case before of
+               W.Undetermined _            -> counterexample "nothing was ruled" True
+               W.Referred confirmed _      -> case after of
+                 W.Referred still _ -> counterexample (show (before, after)) (all (`elem` NE.toList still) (NE.toList confirmed))
+                 _                  -> counterexample (show (before, after)) False
+               _                           -> after === before
+
+  , testProperty "Undetermined for want of an answer names open rows, and settling them all leaves none" $
+      forAll genRows $ \rows -> forAll genWardenCase $ \found -> forAll (genSettled found) $ \settled ->
+        admitting rows $ \policy ->
+          let decision = W.decide policy found
+              states   = rowStates decision
+          in conjoin
+               [ case decision.ruling of
+                   W.Undetermined (W.NotSettled open) -> conjoin [ lookup row states === Just W.Open | row <- NE.toList open ]
+                   _                                  -> counterexample "" True
+               , filter ((== W.Open) . snd) (rowStates (W.decide policy settled)) === []
+               ]
+
+  , testProperty "Silence is never assent: nothing is permitted unless a permit row applies" $
+      forAll genRows $ \rows -> forAll genWardenCase $ \found ->
+        admitting rows $ \policy ->
+          let decision = W.decide policy found
+              permits  = [ one.row.id | one <- decision.rows, one.row.outcome == W.Permit, one.state == W.Applies ]
+          in (decision.ruling == W.Permitted) === (not (null permits)
+               && null [ () | one <- decision.rows, one.row.outcome /= W.Permit, one.state /= W.DoesNotApply ])
+
+  , testProperty "Adding a forbid or a refer row never permits more" $
+      forAll genRows $ \rows -> forAll genWardenCase $ \found ->
+        forAll (genWardenRow (elements [W.Forbid, W.Refer "z"]) "added") $ \added ->
+          admitting rows $ \policy -> admitting (rows ++ [added]) $ \stricter ->
+            let before = (W.decide policy found).ruling
+                after  = (W.decide stricter found).ruling
+            in counterexample (show (before, after)) (after /= W.Permitted || before == W.Permitted)
+
+  , testProperty "A row applies only when every condition holds, and a failure outweighs an unknown" $
+      forAll genRows $ \rows -> forAll genWardenCase $ \found ->
+        admitting rows $ \policy -> conjoin
+          [ one.state === (if W.Fails `elem` verdicts then W.DoesNotApply
+                           else if W.Unsettled `elem` verdicts then W.Open
+                           else W.Applies)
+          | one <- (W.decide policy found).rows
+          , let verdicts = map (W.holds found) one.row.conditions ]
+
+  , testProperty "The order the rows are written in changes no ruling" $
+      forAll genRows $ \rows -> forAll (shuffle rows) $ \shuffled -> forAll genWardenCase $ \found ->
+        admitting rows $ \policy -> admitting shuffled $ \reordered ->
+          kindOf (W.decide reordered found).ruling === kindOf (W.decide policy found).ruling
   ]

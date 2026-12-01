@@ -49,6 +49,7 @@ module Assay.Data.V1.Selection
   , recommendationName
   , causeName
   , structureName
+  , encodeUnusable
   ) where
 
 import qualified Data.Aeson.Encoding as J

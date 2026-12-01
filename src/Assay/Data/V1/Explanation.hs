@@ -43,6 +43,10 @@ would be if that axis were not compared.
 module Assay.Data.V1.Explanation
   ( version
   , encode
+    -- * Entries, for a document that quotes an explanation
+  , encodeValues
+  , encodeRival
+  , encodeDominator
   ) where
 
 import qualified Data.Aeson.Encoding as J
@@ -50,6 +54,7 @@ import qualified Data.Aeson.Key as Key
 import Data.ByteString.Lazy (ByteString)
 import qualified Data.List.NonEmpty as NE
 import qualified Data.Map as Map
+import Data.Scientific (Scientific)
 import Data.Text (Text)
 
 import Assay.Core.Algebra
@@ -97,18 +102,20 @@ encodePartition explained =
   object
     [ ("axes", J.list J.text explained.partition.axes)
     , ("structure", J.text (structureName explained.partition.structure))
-    , ("members", J.list encodeMember explained.values)
+    , ("members", J.list encodeValues explained.values)
     , ("front", J.list encodeOnFront explained.front)
     , ("dominated", J.list encodeDominated explained.dominated)
     , ("indistinguishable", J.list (subjects . NE.toList) explained.indistinguishable)
     , ("axes_effect", J.list encodeEffect explained.effects)
     ]
-  where
-    encodeMember (subject, standing) =
-      object
-        [ ("subject", subjectOf subject)
-        , ("values", object [ (name, J.scientific value) | (name, value) <- Map.toAscList standing ])
-        ]
+
+-- A member of a partition, with its value on each axis that applies.
+encodeValues :: (SubjectId, Map.Map Text Scientific) -> J.Encoding
+encodeValues (subject, standing) =
+  object
+    [ ("subject", subjectOf subject)
+    , ("values", object [ (name, J.scientific value) | (name, value) <- Map.toAscList standing ])
+    ]
 
 encodeOnFront :: OnFront -> J.Encoding
 encodeOnFront member =
@@ -116,14 +123,14 @@ encodeOnFront member =
     [ ("subject", subjectOf member.subject)
     , ("rivals", J.list encodeRival member.rivals)
     ]
-  where
-    encodeRival :: Rival -> J.Encoding
-    encodeRival rival =
-      object
-        [ ("subject", subjectOf rival.subject)
-        , ("ahead_on", J.list J.text (NE.toList rival.ahead))
-        , ("behind_on", J.list J.text (NE.toList rival.behind))
-        ]
+
+encodeRival :: Rival -> J.Encoding
+encodeRival rival =
+  object
+    [ ("subject", subjectOf rival.subject)
+    , ("ahead_on", J.list J.text (NE.toList rival.ahead))
+    , ("behind_on", J.list J.text (NE.toList rival.behind))
+    ]
 
 encodeDominated :: Dominated -> J.Encoding
 encodeDominated member =
@@ -131,14 +138,14 @@ encodeDominated member =
     [ ("subject", subjectOf member.subject)
     , ("by", J.list encodeDominator (NE.toList member.by))
     ]
-  where
-    encodeDominator :: Dominator -> J.Encoding
-    encodeDominator other =
-      object
-        [ ("subject", subjectOf other.subject)
-        , ("better_on", J.list J.text (NE.toList other.better))
-        , ("equal_on", J.list J.text other.equal)
-        ]
+
+encodeDominator :: Dominator -> J.Encoding
+encodeDominator other =
+  object
+    [ ("subject", subjectOf other.subject)
+    , ("better_on", J.list J.text (NE.toList other.better))
+    , ("equal_on", J.list J.text other.equal)
+    ]
 
 encodeEffect :: AxisEffect -> J.Encoding
 encodeEffect effect =

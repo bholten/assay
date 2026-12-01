@@ -7,6 +7,11 @@
 #   make -f .assay/Makefile selection AGAINST=<commit>...
 #                                       ...or beside commits assessed earlier
 #   make -f .assay/Makefile explain [AGAINST=...]
+#   make -f .assay/Makefile decision [AGAINST=<commit>...]
+#                                       rule on it under policy.json; the
+#                                       first commit named is the reference
+#   make -f .assay/Makefile brief [AGAINST=...]
+#                                       the same, with what to look at
 #   make -f .assay/Makefile clean       forget every run and build cache
 #
 # Everything for one subject lives in .assay/runs/<subject>/. A new
@@ -17,10 +22,20 @@
 # already trust, installed from a commit you have accepted, and not
 # one built from the commit under assessment.
 #
+# WARDEN is the program that rules on the assessment, on the same
+# terms. It changes nothing: `decision` prints a ruling, and whatever
+# acts on it reads it from there. The policy and the standard are read
+# from this tree, so a change that edits them is judged by its own
+# rubric. A changed standard shows (its digest changes, the reference
+# is no longer comparable, and the policy refers the change to a
+# person). A changed policy does not: when that matters, pass
+# POLICY=/a/copy/the/change/cannot/edit.
+#
 # Whoever runs this is the collector. The receipt says the reports
 # came from the probe scripts on that party's word alone.
 
 ASSAY     ?= assay
+WARDEN    ?= warden
 COLLECTOR ?= make:local
 AGAINST   ?=
 PROBES    := tests build layering coverage
@@ -28,7 +43,7 @@ PROBES    := tests build layering coverage
 HERE := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
 ROOT := $(abspath $(HERE)/..)
 
-.PHONY: dossier selection explain clean
+.PHONY: dossier selection explain decision brief clean
 dossier:
 
 clean:
@@ -48,6 +63,10 @@ RUN     := $(HERE)/runs/$(SUBJECT)
 REPORTS := $(PROBES:%=$(RUN)/reports/%.json)
 COHORT  := $(RUN)/dossier.json $(AGAINST:%=$(HERE)/runs/%/dossier.json)
 
+POLICY    ?= $(HERE)/policy.json
+REFERENCE := $(firstword $(AGAINST))
+QUESTION  := --policy $(POLICY) --subject $(SUBJECT) $(if $(REFERENCE),--against $(REFERENCE))
+
 dossier: $(RUN)/dossier.json
 	@jq -r -f $(HERE)/summary.jq $<
 
@@ -56,6 +75,16 @@ selection: $(COHORT)
 
 explain: $(COHORT)
 	@$(ASSAY) explain $(COHORT) | jq .
+
+decision: $(COHORT)
+	@command -v $(WARDEN) > /dev/null \
+	  || { echo "assay: cannot find '$(WARDEN)'; install one you trust, or pass WARDEN=/path/to/warden" >&2; exit 2; }
+	@$(WARDEN) decide $(QUESTION) $(COHORT) | jq -f $(HERE)/ruling.jq
+
+brief: $(COHORT)
+	@command -v $(WARDEN) > /dev/null \
+	  || { echo "assay: cannot find '$(WARDEN)'; install one you trust, or pass WARDEN=/path/to/warden" >&2; exit 2; }
+	@$(WARDEN) brief $(QUESTION) $(COHORT) | jq .
 
 $(RUN)/reports $(RUN)/logs:
 	@mkdir -p $@
