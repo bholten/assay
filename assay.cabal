@@ -100,7 +100,7 @@ executable assay
 
     -- Directories containing source files. `fixtures` holds the worked
     -- example, shared with the test suite.
-    hs-source-dirs:   app, fixtures
+    hs-source-dirs:   apps/assay, fixtures
 
     -- Base language which the package is written in.
     default-language: Haskell2010
@@ -116,7 +116,7 @@ executable warden
         base ^>=4.18.3.0,
         assay,
         bytestring ==0.11.5.4
-    hs-source-dirs:   warden
+    hs-source-dirs:   apps/warden
     default-language: Haskell2010
 
 test-suite assay-test
