@@ -5,17 +5,22 @@
 #   violated      at least one test failed
 #   inconclusive  the suite did not build, or its result could not be read
 #
-#   tests SUBJECT OUT      (run from the package root)
+#   tests SUBJECT OUT CACHE
+#
+# Run where SUBJECT is laid out. CACHE is a directory the probe may
+# keep between runs: the build goes there.
 set -u
 
-subject=$1 out=$2
-report() { .assay/report tests "$subject" "$@" > "$out"; exit 0; }
+subject=$1 out=$2 cache=$3
+kit=$(dirname "$0")/..
+report() { "$kit/report" tests "$subject" "$@" > "$out"; exit 0; }
 
-cabal build -v1 assay-test || report inconclusive "the test suite did not build"
+cabal build -v1 --builddir="$cache" assay-test \
+  || report inconclusive "the test suite did not build"
 
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
-"$(cabal list-bin assay-test)" > "$log" 2>&1
+"$(cabal list-bin --builddir="$cache" assay-test)" > "$log" 2>&1
 cat "$log"
 
 # tasty ends with one of:

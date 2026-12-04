@@ -10,17 +10,21 @@
 # never compiles, so it is compiled again on every run and an
 # incremental build cannot hide a warning.
 #
-#   build SUBJECT OUT      (run from the package root)
+#   build SUBJECT OUT CACHE
+#
+# Run where SUBJECT is laid out. CACHE is a directory the probe may
+# keep between runs: the build goes there.
 set -u
 
-subject=$1 out=$2
-report() { .assay/report build "$subject" "$@" > "$out"; exit 0; }
+subject=$1 out=$2 cache=$3
+kit=$(dirname "$0")/..
+report() { "$kit/report" build "$subject" "$@" > "$out"; exit 0; }
 
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
 
 cabal build all --enable-tests --ghc-options=-Werror \
-  --builddir=.assay/cache/build > "$log" 2>&1
+  --builddir="$cache" > "$log" 2>&1
 status=$?
 cat "$log"
 

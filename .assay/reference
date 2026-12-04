@@ -1,0 +1,25 @@
+#!/bin/sh
+# Prints the commit a subject is compared with when nobody names one,
+# or nothing when there is none.
+#
+#   reference SUBJECT BASE      (BASE is a branch, usually main)
+#
+# It is where SUBJECT's history left BASE: the change under
+# assessment is everything since. A subject that is itself that
+# commit (BASE's own tip, assessed after the fact) is compared with
+# its parent. Work not committed is taken to sit on the commit
+# checked out.
+set -eu
+
+subject=$1 base=$2
+
+case $subject in
+  tree-*) at=HEAD ;;
+  *)      at=$subject ;;
+esac
+
+from=$(git merge-base "$at" "$base" 2>/dev/null) || exit 0
+if [ "$from" = "$subject" ]; then
+  from=$(git rev-parse --quiet --verify "$subject^") || exit 0
+fi
+echo "$from"

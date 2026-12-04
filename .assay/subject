@@ -1,8 +1,21 @@
 #!/bin/sh
-# Prints the subject of an assessment of this repository: the commit
-# that is checked out. It refuses when the working tree is anything
-# other than that commit, because the probes examine the tree, and a
-# report must not name a subject its source did not examine.
+# Prints the name of a subject of assessment in this repository.
+#
+#   subject        what is in the working tree now
+#   subject NAME   what NAME refers to: a revision (main, HEAD~2, a
+#                  commit), or a tree-<hash> printed here earlier
+#
+# A subject is content, and has one of two names:
+#
+#   <commit>       exactly that commit
+#   tree-<hash>    a tree that is no commit: the working tree with
+#                  changes not committed. <hash> is git's name for it,
+#                  counting every file git would not ignore, tracked
+#                  yet or not.
+#
+# Either name fixes the content to the byte, so the probes can be
+# shown exactly what the name says (see `bench`), and the same work
+# in progress is the same subject until a file changes.
 #
 # This is the collector's choice of what a subject is. Assay itself
 # takes the subject as a word it was given.
@@ -10,10 +23,30 @@ set -eu
 
 cd "$(git rev-parse --show-toplevel)"
 
-if [ -n "$(git status --porcelain)" ]; then
-  echo "assay: the working tree differs from the commit checked out;" >&2
-  echo "       commit or stash first, so that the subject is what the probes examine" >&2
-  exit 1
+if [ $# -gt 0 ]; then
+  case $1 in
+    tree-*)
+      git cat-file -e "${1#tree-}^{tree}" 2>/dev/null \
+        || { echo "assay: git has no tree named ${1#tree-}" >&2; exit 1; }
+      echo "$1" ;;
+    *)
+      git rev-parse --quiet --verify "$1^{commit}" \
+        || { echo "assay: '$1' does not name a commit" >&2; exit 1; } ;;
+  esac
+  exit 0
 fi
 
-git rev-parse HEAD
+# The working tree, written down as a tree without touching the index
+# or the files: stage everything into a copy of the index, and ask
+# what tree that makes.
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+cp "$(git rev-parse --git-path index)" "$scratch/index" 2>/dev/null || true
+tree=$(GIT_INDEX_FILE=$scratch/index git add --all \
+  && GIT_INDEX_FILE=$scratch/index git write-tree)
+
+if [ "$tree" = "$(git rev-parse --quiet --verify 'HEAD^{tree}')" ]; then
+  git rev-parse HEAD
+else
+  echo "tree-$tree"
+fi
