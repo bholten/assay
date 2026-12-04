@@ -155,6 +155,13 @@ brief: $(COHORT)
 
 # The brief again, and beside it every dossier in the cohort and the
 # reports each was made from, for markdown.jq to lay out.
+#
+# Under the page the collector adds a note of its own when the change
+# touches what it is assessed with or by (INSTRUMENTS): the kit, this
+# collector, the policy, the CI workflow. No document says so: a
+# dossier names its standard and nothing else of these, and a reader
+# of the page should know before trusting it.
+INSTRUMENTS ?= .assay .github
 markdown: $(COHORT)
 	@command -v $(WARDEN) > /dev/null \
 	  || { echo "assay: cannot find '$(WARDEN)'; install one you trust, or pass WARDEN=/path/to/warden" >&2; exit 2; }
@@ -163,6 +170,18 @@ markdown: $(COHORT)
 	  [ -f "$$file" ] && set -- "$$@" "$$file"; \
 	done; \
 	$(WARDEN) brief $(QUESTION) $(COHORT) | jq -r -n -f $(HERE)/markdown.jq /dev/stdin "$$@"
+	@test -n "$(REFERENCE)" || exit 0; \
+	changed=$$(cd $(ROOT) && git diff-tree -r --name-only \
+	    "$(REFERENCE:tree-%=%)^{tree}" "$(SUBJECT:tree-%=%)^{tree}" -- $(INSTRUMENTS)) || exit 0; \
+	if [ -n "$$changed" ]; then \
+	  echo; \
+	  echo "> **The collector notes: this change edits how it is assessed.**"; \
+	  echo "> Between the reference and the subject these differ:"; \
+	  echo ">"; \
+	  echo "$$changed" | sed 's/.*/> - `&`/'; \
+	  echo ">"; \
+	  echo "> Both were assessed with the subject's standard and probes."; \
+	fi
 
 $(RUN)/reports $(RUN)/logs:
 	@mkdir -p $@
