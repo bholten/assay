@@ -1,0 +1,193 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "assay-standard/v1",
+  "description": "The standard: what evidence is required of a subject, and which inferences are authorized from it. This describes what is read. Whether a standard may be used is decided afterwards, by admission, which a schema cannot express: ids must be unique, a rule or axis must name a declared probe, a terminal rule needs a required probe, an ordering comparison needs a number, and there must be a probe.",
+  "type": "object",
+  "properties": {
+    "standard": {
+      "const": "assay-standard/v1"
+    },
+    "probes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/probe"
+      }
+    },
+    "rules": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/rule"
+      }
+    },
+    "axes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/axis"
+      }
+    }
+  },
+  "required": [
+    "standard",
+    "probes"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "identifier": {
+      "type": "string",
+      "pattern": "^[a-z0-9._-]+$"
+    },
+    "probe": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "requirement": {
+          "enum": [
+            "not_required",
+            "may_be_inapplicable",
+            "must_apply"
+          ]
+        },
+        "source": {
+          "oneOf": [
+            {
+              "const": "any",
+              "description": "Who may answer is left to the collector."
+            },
+            {
+              "type": "object",
+              "properties": {
+                "is": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "is"
+              ],
+              "additionalProperties": false,
+              "description": "Only this source may answer. It is matched exactly against the source the receipt establishes."
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "requirement",
+        "source"
+      ],
+      "additionalProperties": false,
+      "description": "`requirement` and `source` are never defaulted: both are trust choices."
+    },
+    "rule": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "probe": {
+          "$ref": "#/$defs/identifier"
+        },
+        "role": {
+          "enum": [
+            "terminal",
+            "advisory"
+          ]
+        },
+        "when": {
+          "$ref": "#/$defs/when"
+        }
+      },
+      "required": [
+        "id",
+        "probe",
+        "role",
+        "when"
+      ],
+      "additionalProperties": false
+    },
+    "when": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "claim": {
+              "enum": [
+                "satisfied",
+                "violated"
+              ]
+            }
+          },
+          "required": [
+            "claim"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "observation": {
+              "type": "string"
+            },
+            "op": {
+              "enum": [
+                "lt",
+                "le",
+                "gt",
+                "ge",
+                "eq",
+                "ne"
+              ]
+            },
+            "value": {
+              "type": [
+                "number",
+                "string",
+                "boolean"
+              ],
+              "description": "A number, a string, or true/false."
+            }
+          },
+          "required": [
+            "observation",
+            "op",
+            "value"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "axis": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "probe": {
+          "$ref": "#/$defs/identifier"
+        },
+        "observation": {
+          "type": "string"
+        },
+        "direction": {
+          "enum": [
+            "maximize",
+            "minimize"
+          ]
+        },
+        "unit": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "probe",
+        "observation",
+        "direction",
+        "unit"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

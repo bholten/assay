@@ -1,0 +1,430 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "assay-selection/v1",
+  "description": "A cohort of dossiers, described: which candidates no other dominates, and what is still owed before a choice can be made. It never ranks, and no recommendation is \"accept\". Values are not copied in: they are in the dossiers, and in the explanation.",
+  "type": "object",
+  "properties": {
+    "selection": {
+      "const": "assay-selection/v1"
+    },
+    "algebra": {
+      "type": "string"
+    },
+    "recommendation": {
+      "enum": [
+        "no_viable_candidate",
+        "single_viable_candidate",
+        "unique_nondominated_candidate",
+        "adjudicate_preference",
+        "adjudicate_applicability",
+        "adjudicate_evidence",
+        "adjudicate_instability",
+        "adjudicate_inputs",
+        "heterogeneous",
+        "nothing_to_select_from"
+      ]
+    },
+    "causes": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "inputs_incomplete",
+          "mixed_questions",
+          "replicate_instability",
+          "unresolved_evidence",
+          "incomplete_measurement",
+          "applicability_partitioned"
+        ]
+      }
+    },
+    "unusable": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/unusable"
+      }
+    },
+    "groups": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/group"
+      }
+    }
+  },
+  "required": [
+    "selection",
+    "algebra",
+    "recommendation",
+    "causes",
+    "unusable",
+    "groups"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "The SHA-256 of a document's bytes, in lowercase hexadecimal."
+    },
+    "unusable": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
+              "description": "The SHA-256 of a document's bytes, in lowercase hexadecimal."
+            },
+            "reason": {
+              "const": "unreadable"
+            },
+            "detail": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "sha256",
+            "reason",
+            "detail"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
+              "description": "The SHA-256 of a document's bytes, in lowercase hexadecimal."
+            },
+            "reason": {
+              "const": "not_assessed"
+            }
+          },
+          "required": [
+            "sha256",
+            "reason"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "group": {
+      "type": "object",
+      "properties": {
+        "standard": {
+          "type": "object",
+          "properties": {
+            "sha256": {
+              "$ref": "#/$defs/digest"
+            }
+          },
+          "required": [
+            "sha256"
+          ],
+          "additionalProperties": false
+        },
+        "algebra": {
+          "type": "string"
+        },
+        "axes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "probe": {
+                "type": "string"
+              },
+              "observation": {
+                "type": "string"
+              },
+              "direction": {
+                "enum": [
+                  "maximize",
+                  "minimize"
+                ]
+              },
+              "unit": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "probe",
+              "observation",
+              "direction",
+              "unit"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "structure": {
+          "enum": [
+            "no_viable_candidate",
+            "no_currently_viable_candidate",
+            "single_viable_candidate",
+            "unranked_viable_set",
+            "unique_nondominated_candidate",
+            "measured_equivalence",
+            "pareto_tradeoff",
+            "split_by_applicability"
+          ]
+        },
+        "recommendation": {
+          "enum": [
+            "no_viable_candidate",
+            "single_viable_candidate",
+            "unique_nondominated_candidate",
+            "adjudicate_preference",
+            "adjudicate_applicability",
+            "adjudicate_evidence",
+            "adjudicate_instability",
+            "adjudicate_inputs",
+            "heterogeneous",
+            "nothing_to_select_from"
+          ]
+        },
+        "causes": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "inputs_incomplete",
+              "mixed_questions",
+              "replicate_instability",
+              "unresolved_evidence",
+              "incomplete_measurement",
+              "applicability_partitioned"
+            ]
+          }
+        },
+        "eligible": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "subject": {
+                "type": "string"
+              },
+              "dossiers": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/digest"
+                },
+                "minItems": 1
+              },
+              "eligibility": {
+                "enum": [
+                  "substantive",
+                  "vacuous"
+                ]
+              }
+            },
+            "required": [
+              "subject",
+              "dossiers",
+              "eligibility"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "rejected": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "subject": {
+                "type": "string"
+              },
+              "dossiers": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/digest"
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "subject",
+              "dossiers"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "unresolved": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "subject": {
+                "type": "string"
+              },
+              "dossiers": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/digest"
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "subject",
+              "dossiers"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "divided": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "subject": {
+                "type": "string"
+              },
+              "dossiers": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/digest"
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "subject",
+              "dossiers"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "unplaced": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "subject": {
+                "type": "string"
+              },
+              "missing": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "axis": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "axis",
+                    "reason"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "subject",
+              "missing"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "partitions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/partition"
+          }
+        }
+      },
+      "required": [
+        "standard",
+        "algebra",
+        "axes",
+        "structure",
+        "recommendation",
+        "causes",
+        "eligible",
+        "rejected",
+        "unresolved",
+        "divided",
+        "unplaced",
+        "partitions"
+      ],
+      "additionalProperties": false,
+      "description": "Candidates assessed under one standard, by one procedure, with the same axes. Only these are compared."
+    },
+    "partition": {
+      "type": "object",
+      "properties": {
+        "axes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "front": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "dominated": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "subject": {
+                "type": "string"
+              },
+              "by": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "subject",
+              "by"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "structure": {
+          "enum": [
+            "no_viable_candidate",
+            "no_currently_viable_candidate",
+            "single_viable_candidate",
+            "unranked_viable_set",
+            "unique_nondominated_candidate",
+            "measured_equivalence",
+            "pareto_tradeoff",
+            "split_by_applicability"
+          ]
+        }
+      },
+      "required": [
+        "axes",
+        "members",
+        "front",
+        "dominated",
+        "structure"
+      ],
+      "additionalProperties": false,
+      "description": "Eligible candidates to which the same axes apply."
+    }
+  }
+}

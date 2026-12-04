@@ -32,6 +32,7 @@ main = do
       exitWith (ExitFailure 2)
 
     Right Help                    -> putStr usage
+    Right Version                 -> putStr versionText
     Right (Assess options)        -> assessFiles options
     Right (Select options)        -> selectFiles options
     Right (Explain options)       -> explainFiles options

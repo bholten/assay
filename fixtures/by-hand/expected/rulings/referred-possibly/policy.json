@@ -1,0 +1,22 @@
+{ "policy": "warden-policy/v1",
+  "act": "buy this rope for the wall",
+  "standards": [ { "sha256": "cc7ccc18bd4ce9494c2a328421217cdd882afe968e292a3d49bda5b5d783bab1" } ],
+  "rows": [
+    { "id": "1", "outcome": "forbid",
+      "when": { "standing": ["rejected"] } },
+    { "id": "2", "outcome": "refer", "to": "the stores officer",
+      "when": { "standing": ["unresolved"] } },
+    { "id": "3", "outcome": "forbid",
+      "when": { "cohort": ["dominated"] } },
+    { "id": "4", "outcome": "refer", "to": "the board",
+      "when": { "cohort": ["on_front_with_others"] },
+      "note": "Two ropes that nothing beats. Which matters more on this wall, strength or weight?" },
+    { "id": "5", "outcome": "refer", "to": "the head rigger",
+      "when": { "flags": { "heavy": ["fired"] } },
+      "note": "Is the extra weight acceptable on the long pitches?" },
+    { "id": "6", "outcome": "permit",
+      "when": { "standing": ["eligible"], "eligibility": ["substantive"],
+                "cohort": ["only_candidate", "alone_on_front"] } },
+    { "id": "7", "outcome": "refer", "to": "the rope-maker",
+      "when": { "flags": { "frayed": ["fired"] } } }
+  ] }

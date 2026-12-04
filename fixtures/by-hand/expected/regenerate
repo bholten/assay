@@ -1,0 +1,72 @@
+#!/bin/sh
+# Writes this directory again: what assay and warden write from the
+# worked example beside it. Run it after a change that is meant to
+# change a document, read the diff, and commit it with the change.
+# The test suite fails while these files and the programs disagree.
+#
+#   fixtures/by-hand/expected/regenerate
+#
+# ASSAY and WARDEN name the programs (default: the ones cabal builds
+# here). This file is also the list of what each document was made
+# from. A ruling's policy is P-1 (../policy.json) unless its
+# directory holds a policy.json of its own, which is P-1 with one
+# change.
+set -eu
+
+cd "$(dirname "$0")/../../.."
+assay=${ASSAY:-$(cabal list-bin assay)}
+warden=${WARDEN:-$(cabal list-bin warden)}
+
+here=fixtures/by-hand
+out=$here/expected
+
+# Exit status 1 means no assessment, or no decision, was made, and the
+# document says why. Some of these are examples of exactly that.
+made_or_not() { "$@" 2> /dev/null || [ $? -eq 1 ]; }
+
+mkdir -p "$out/dossiers"
+for coil in A B C D E F G; do
+  made_or_not "$assay" assess --subject "coil-$coil" --standard $here/standard.json \
+    --receipt "$here/coil-$coil/receipt.json" --output "$out/dossiers/coil-$coil.json" \
+    "$here/coil-$coil"/reports/*.json
+done
+
+# Coil A's documents, asked about another coil: no assessment.
+made_or_not "$assay" assess --subject coil-Z --standard $here/standard.json \
+  --receipt $here/coil-A/receipt.json --output "$out/dossiers/not-assessed.json" \
+  $here/coil-A/reports/*.json
+
+seven=$(echo "$out"/dossiers/coil-?.json)
+
+# shellcheck disable=SC2086
+made_or_not "$assay" select  --output "$out/selection.json"   $seven
+# shellcheck disable=SC2086
+made_or_not "$assay" explain --output "$out/explanation.json" $seven
+
+# ruling NAME SUBJECT REFERENCE DOSSIER...     (REFERENCE may be -)
+ruling() {
+  name=$1 subject=$2 reference=$3
+  shift 3
+  policy=$out/rulings/$name/policy.json
+  [ -f "$policy" ] || policy=$here/policy.json
+  mkdir -p "$out/rulings/$name"
+  set -- --policy "$policy" --subject "$subject" "$@"
+  [ "$reference" = - ] || set -- --against "$reference" "$@"
+  made_or_not "$warden" decide --output "$out/rulings/$name/decision.json" "$@"
+  made_or_not "$warden" brief  --output "$out/rulings/$name/brief.json"    "$@"
+}
+
+# shellcheck disable=SC2086
+{
+ruling permitted                    coil-B -      "$out/dossiers/coil-B.json"
+ruling forbidden                    coil-C -      $seven
+ruling referred                     coil-A coil-B $seven
+ruling referred-against-reference   coil-A coil-B $seven
+ruling referred-possibly            coil-G -      $seven
+ruling referred-inputs-incomplete   coil-B -      "$out/dossiers/coil-B.json" "$out/dossiers/not-assessed.json"
+ruling out-of-scope                 coil-A -      $seven
+ruling undetermined-no-row-applies  coil-B -      "$out/dossiers/coil-B.json"
+ruling undetermined-not-established coil-A -      $seven
+ruling not-decided                  coil-Z -      $seven
+ruling not-decided-policy-refused   coil-A -      $seven
+}

@@ -1,0 +1,1149 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "assay-dossier/v1",
+  "description": "Assay's output: an outcome and how it was reached. It is a pure function of the documents handed in, so the same documents give the same bytes. `outcome` is `assessed` or `not_assessed`; only the first carries a classification. Documents are named by digest and never copied in.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/assessed"
+    },
+    {
+      "$ref": "#/$defs/not_assessed"
+    }
+  ],
+  "$defs": {
+    "assessed": {
+      "type": "object",
+      "properties": {
+        "dossier": {
+          "const": "assay-dossier/v1"
+        },
+        "algebra": {
+          "type": "string"
+        },
+        "outcome": {
+          "const": "assessed"
+        },
+        "standard": {
+          "$ref": "#/$defs/document"
+        },
+        "receipt": {
+          "$ref": "#/$defs/document"
+        },
+        "subject": {
+          "type": "string"
+        },
+        "collector": {
+          "type": "string"
+        },
+        "classification": {
+          "enum": [
+            "reject",
+            "escalate",
+            "eligible"
+          ]
+        },
+        "probes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/probe"
+          }
+        },
+        "rules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rule"
+          }
+        },
+        "axes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/axis"
+          }
+        },
+        "requirements": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/requirement"
+          }
+        },
+        "inventory": {
+          "$ref": "#/$defs/inventory"
+        },
+        "eligibility": {
+          "enum": [
+            "substantive",
+            "vacuous"
+          ]
+        }
+      },
+      "required": [
+        "dossier",
+        "algebra",
+        "outcome",
+        "standard",
+        "receipt",
+        "subject",
+        "collector",
+        "classification",
+        "probes",
+        "rules",
+        "axes",
+        "requirements",
+        "inventory"
+      ],
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "classification": {
+            "const": "eligible"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "eligibility"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "eligibility"
+          ]
+        }
+      }
+    },
+    "not_assessed": {
+      "type": "object",
+      "properties": {
+        "dossier": {
+          "const": "assay-dossier/v1"
+        },
+        "algebra": {
+          "type": "string"
+        },
+        "outcome": {
+          "const": "not_assessed"
+        },
+        "subject": {
+          "type": "string"
+        },
+        "standard": {
+          "$ref": "#/$defs/document"
+        },
+        "receipt": {
+          "$ref": "#/$defs/document"
+        },
+        "obstacles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/obstacle"
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "dossier",
+        "algebra",
+        "outcome",
+        "subject",
+        "standard",
+        "receipt",
+        "obstacles"
+      ],
+      "additionalProperties": false
+    },
+    "document": {
+      "type": "object",
+      "properties": {
+        "sha256": {
+          "$ref": "#/$defs/digest"
+        }
+      },
+      "required": [
+        "sha256"
+      ],
+      "additionalProperties": false
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "The SHA-256 of a document's bytes, in lowercase hexadecimal."
+    },
+    "evidence": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "const": "admitted"
+            },
+            "sha256": {
+              "$ref": "#/$defs/digest"
+            },
+            "source": {
+              "type": "string"
+            },
+            "basis": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "additionalProperties": false,
+          "dependentRequired": {
+            "source": [
+              "basis"
+            ],
+            "basis": [
+              "source"
+            ]
+          },
+          "description": "A report was admitted for the probe. `sha256` names it; `source` and `basis` say who answered and on what grounds the collector says so."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "const": "missing"
+            },
+            "note": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "additionalProperties": false,
+          "description": "No report was submitted. `note` is the collector's remark, if it made one."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "const": "rejected"
+            },
+            "refusals": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/refusal"
+              },
+              "minItems": 1
+            }
+          },
+          "required": [
+            "status",
+            "refusals"
+          ],
+          "additionalProperties": false,
+          "description": "Every report submitted for the probe was refused."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "const": "conflicting"
+            },
+            "reports": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/digest"
+              },
+              "minItems": 1
+            }
+          },
+          "required": [
+            "status",
+            "reports"
+          ],
+          "additionalProperties": false,
+          "description": "More than one admissible report. Assay does not choose between them."
+        }
+      ]
+    },
+    "refusal": {
+      "type": "object",
+      "properties": {
+        "sha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/report_problem"
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "sha256",
+        "problems"
+      ],
+      "additionalProperties": false
+    },
+    "report_problem": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "problem": {
+              "const": "probe_mismatch"
+            },
+            "receipt": {
+              "type": "string"
+            },
+            "report": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "problem",
+            "receipt",
+            "report"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "problem": {
+              "const": "subject_mismatch"
+            },
+            "receipt": {
+              "type": "string"
+            },
+            "report": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "problem",
+            "receipt",
+            "report"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "problem": {
+              "const": "source_not_established"
+            },
+            "expected": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "problem",
+            "expected"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "problem": {
+              "const": "source_mismatch"
+            },
+            "expected": {
+              "type": "string"
+            },
+            "established": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "problem",
+            "expected",
+            "established"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "problem": {
+              "const": "source_basis_unverified"
+            },
+            "expected": {
+              "type": "string"
+            },
+            "basis": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "problem",
+            "expected",
+            "basis"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "problem": {
+              "const": "invalid_report"
+            },
+            "detail": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "problem",
+            "detail"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "probe": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "evidence": {
+              "$ref": "#/$defs/evidence"
+            },
+            "finding": {
+              "const": "applicable"
+            },
+            "claim": {
+              "enum": [
+                "satisfied",
+                "violated"
+              ]
+            },
+            "observations": {
+              "type": "object",
+              "additionalProperties": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean"
+                ],
+                "description": "A number, a string, or true/false."
+              }
+            }
+          },
+          "required": [
+            "id",
+            "evidence",
+            "finding",
+            "claim",
+            "observations"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "evidence": {
+              "$ref": "#/$defs/evidence"
+            },
+            "finding": {
+              "enum": [
+                "no_admitted_report",
+                "inconclusive",
+                "inapplicable"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "evidence",
+            "finding"
+          ],
+          "additionalProperties": false,
+          "description": "Observations are written only for an applicable finding: nothing else may be read."
+        }
+      ]
+    },
+    "rule": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "probe": {
+              "type": "string"
+            },
+            "role": {
+              "enum": [
+                "terminal",
+                "advisory"
+              ]
+            },
+            "outcome": {
+              "enum": [
+                "fired",
+                "not_fired",
+                "vacuous"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "probe",
+            "role",
+            "outcome"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "probe": {
+              "type": "string"
+            },
+            "role": {
+              "enum": [
+                "terminal",
+                "advisory"
+              ]
+            },
+            "outcome": {
+              "const": "not_evaluated"
+            },
+            "reason": {
+              "enum": [
+                "no_admitted_report",
+                "inconclusive",
+                "probe_finding_missing"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "probe",
+            "role",
+            "outcome",
+            "reason"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "probe": {
+              "type": "string"
+            },
+            "role": {
+              "enum": [
+                "terminal",
+                "advisory"
+              ]
+            },
+            "outcome": {
+              "const": "not_evaluated"
+            },
+            "reason": {
+              "enum": [
+                "observation_missing",
+                "observation_incomparable"
+              ]
+            },
+            "observation": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "probe",
+            "role",
+            "outcome",
+            "reason",
+            "observation"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "requirement": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "probe": {
+              "type": "string"
+            },
+            "status": {
+              "const": "discharged"
+            },
+            "by": {
+              "enum": [
+                "finding",
+                "inapplicability"
+              ]
+            }
+          },
+          "required": [
+            "probe",
+            "status",
+            "by"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "probe": {
+              "type": "string"
+            },
+            "status": {
+              "const": "undischarged"
+            },
+            "reasons": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/requirement_failure"
+              },
+              "minItems": 1
+            }
+          },
+          "required": [
+            "probe",
+            "status",
+            "reasons"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "requirement_failure": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "enum": [
+                "no_admitted_report",
+                "inconclusive",
+                "not_applicable"
+              ]
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "const": "incomplete_rule"
+            },
+            "rule": {
+              "type": "string"
+            },
+            "problem": {
+              "enum": [
+                "no_admitted_report",
+                "inconclusive",
+                "observation_missing",
+                "observation_incomparable",
+                "probe_finding_missing"
+              ]
+            },
+            "observation": {
+              "type": "string"
+            },
+            "probe": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "rule",
+            "problem"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "const": "incomplete_axis"
+            },
+            "axis": {
+              "type": "string"
+            },
+            "problem": {
+              "enum": [
+                "no_admitted_report",
+                "inconclusive",
+                "inapplicable",
+                "observation_missing",
+                "observation_not_a_number",
+                "probe_finding_missing"
+              ]
+            }
+          },
+          "required": [
+            "reason",
+            "axis",
+            "problem"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "axis": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "probe": {
+              "type": "string"
+            },
+            "observation": {
+              "type": "string"
+            },
+            "direction": {
+              "enum": [
+                "maximize",
+                "minimize"
+              ]
+            },
+            "unit": {
+              "type": "string"
+            },
+            "result": {
+              "const": "measured"
+            },
+            "value": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "id",
+            "probe",
+            "observation",
+            "direction",
+            "unit",
+            "result",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "probe": {
+              "type": "string"
+            },
+            "observation": {
+              "type": "string"
+            },
+            "direction": {
+              "enum": [
+                "maximize",
+                "minimize"
+              ]
+            },
+            "unit": {
+              "type": "string"
+            },
+            "result": {
+              "const": "inapplicable"
+            }
+          },
+          "required": [
+            "id",
+            "probe",
+            "observation",
+            "direction",
+            "unit",
+            "result"
+          ],
+          "additionalProperties": false,
+          "description": "The axis does not apply to this subject."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "probe": {
+              "type": "string"
+            },
+            "observation": {
+              "type": "string"
+            },
+            "direction": {
+              "enum": [
+                "maximize",
+                "minimize"
+              ]
+            },
+            "unit": {
+              "type": "string"
+            },
+            "result": {
+              "const": "incomplete"
+            },
+            "reason": {
+              "enum": [
+                "no_admitted_report",
+                "inconclusive",
+                "observation_missing",
+                "observation_not_a_number",
+                "probe_finding_missing"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "probe",
+            "observation",
+            "direction",
+            "unit",
+            "result",
+            "reason"
+          ],
+          "additionalProperties": false,
+          "description": "The axis applies, and its value was not established."
+        }
+      ]
+    },
+    "inventory": {
+      "type": "object",
+      "properties": {
+        "refused": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "probe": {
+                "type": "string"
+              },
+              "sha256": {
+                "$ref": "#/$defs/digest"
+              },
+              "problems": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/report_problem"
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "probe",
+              "sha256",
+              "problems"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "extraneous": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "sha256": {
+                    "$ref": "#/$defs/digest"
+                  },
+                  "reason": {
+                    "const": "unvouched"
+                  }
+                },
+                "required": [
+                  "sha256",
+                  "reason"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "sha256": {
+                    "$ref": "#/$defs/digest"
+                  },
+                  "reason": {
+                    "const": "undeclared_probe"
+                  },
+                  "probe": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "sha256",
+                  "reason",
+                  "probe"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "unreceived": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "probe": {
+                "type": "string"
+              },
+              "sha256": {
+                "$ref": "#/$defs/digest"
+              }
+            },
+            "required": [
+              "probe",
+              "sha256"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "refused",
+        "extraneous",
+        "unreceived"
+      ],
+      "additionalProperties": false,
+      "description": "Everything handed in that did not fill a slot, and everything the receipt lists that was not handed in."
+    },
+    "obstacle": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "obstacle": {
+              "const": "standard_unreadable"
+            },
+            "detail": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "obstacle",
+            "detail"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "obstacle": {
+              "const": "receipt_unreadable"
+            },
+            "detail": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "obstacle",
+            "detail"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "obstacle": {
+              "const": "receipt_for_another_subject"
+            },
+            "asked_for": {
+              "type": "string"
+            },
+            "receipt": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "obstacle",
+            "asked_for",
+            "receipt"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "obstacle": {
+              "const": "standard_refused"
+            },
+            "problems": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/plan_problem"
+              },
+              "minItems": 1
+            }
+          },
+          "required": [
+            "obstacle",
+            "problems"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "plan_problem": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "problem": {
+              "const": "no_probes"
+            }
+          },
+          "required": [
+            "problem"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "problem": {
+              "const": "duplicate_probe"
+            },
+            "probe": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "problem",
+            "probe"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "problem": {
+              "const": "duplicate_rule"
+            },
+            "rule": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "problem",
+            "rule"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "problem": {
+              "const": "duplicate_axis"
+            },
+            "axis": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "problem",
+            "axis"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "problem": {
+              "const": "rule_probe_undeclared"
+            },
+            "rule": {
+              "type": "string"
+            },
+            "probe": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "problem",
+            "rule",
+            "probe"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "problem": {
+              "const": "axis_probe_undeclared"
+            },
+            "axis": {
+              "type": "string"
+            },
+            "probe": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "problem",
+            "axis",
+            "probe"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "problem": {
+              "const": "terminal_rule_on_unrequired_probe"
+            },
+            "rule": {
+              "type": "string"
+            },
+            "probe": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "problem",
+            "rule",
+            "probe"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "problem": {
+              "const": "ordering_needs_number"
+            },
+            "rule": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "problem",
+            "rule"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

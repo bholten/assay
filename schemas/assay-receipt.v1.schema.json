@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "assay-receipt/v1",
+  "description": "The collector's testimony about one collection: which subject the reports belong to, which bytes it received, which probe each is for, and who answered. It must not be written by a report's own source.",
+  "type": "object",
+  "properties": {
+    "receipt": {
+      "const": "assay-receipt/v1"
+    },
+    "collector": {
+      "type": "string"
+    },
+    "subject": {
+      "type": "string"
+    },
+    "reports": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/entry"
+      }
+    },
+    "notes": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Remarks on probes the collector has no report for, by probe."
+    }
+  },
+  "required": [
+    "receipt",
+    "collector",
+    "subject",
+    "reports"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "entry": {
+      "type": "object",
+      "properties": {
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-fA-F]{64}$",
+          "description": "The SHA-256 of a document's bytes, in hexadecimal."
+        },
+        "probe": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string",
+          "description": "Who answered. Omit it if the collector cannot say."
+        },
+        "basis": {
+          "type": "string",
+          "description": "On what grounds the collector names the source. `collector_assertion`, its own word, is the only basis acted on."
+        }
+      },
+      "required": [
+        "sha256",
+        "probe"
+      ],
+      "additionalProperties": false,
+      "dependentRequired": {
+        "source": [
+          "basis"
+        ],
+        "basis": [
+          "source"
+        ]
+      }
+    }
+  }
+}

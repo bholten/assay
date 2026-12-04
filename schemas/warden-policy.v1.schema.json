@@ -1,0 +1,188 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "warden-policy/v1",
+  "description": "A policy: an act, the standards it rules under, and rows. Each row asks questions about how a subject stands, each with the answers that satisfy it, and says what follows: permit, forbid, or refer to someone. This describes what is read. Admission, afterwards, also refuses a row with no conditions, two rows with one id, a referral to nobody, and a policy with no standards or no rows.",
+  "type": "object",
+  "properties": {
+    "policy": {
+      "const": "warden-policy/v1"
+    },
+    "act": {
+      "type": "string"
+    },
+    "standards": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{64}$",
+            "description": "The SHA-256 of a document's bytes, in hexadecimal."
+          }
+        },
+        "required": [
+          "sha256"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "rows": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/row"
+      }
+    }
+  },
+  "required": [
+    "policy",
+    "act",
+    "standards",
+    "rows"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "row": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "outcome": {
+              "enum": [
+                "permit",
+                "forbid"
+              ]
+            },
+            "when": {
+              "$ref": "#/$defs/when"
+            },
+            "note": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "outcome",
+            "when"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "outcome": {
+              "const": "refer"
+            },
+            "to": {
+              "type": "string",
+              "description": "A party. The Warden does not interpret the name."
+            },
+            "when": {
+              "$ref": "#/$defs/when"
+            },
+            "note": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "outcome",
+            "to",
+            "when"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "when": {
+      "type": "object",
+      "properties": {
+        "standing": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "eligible",
+              "rejected",
+              "unresolved",
+              "divided",
+              "unplaced"
+            ]
+          },
+          "minItems": 1
+        },
+        "eligibility": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "substantive",
+              "vacuous"
+            ]
+          },
+          "minItems": 1
+        },
+        "cohort": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "only_candidate",
+              "set_apart",
+              "unranked",
+              "alone_on_front",
+              "on_front_with_others",
+              "dominated"
+            ]
+          },
+          "minItems": 1
+        },
+        "against_reference": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "ahead",
+              "level",
+              "mixed",
+              "behind",
+              "not_compared"
+            ]
+          },
+          "minItems": 1
+        },
+        "flags": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "fired",
+                "not_fired",
+                "vacuous",
+                "not_evaluated"
+              ]
+            },
+            "minItems": 1
+          },
+          "description": "By the name of an advisory rule of the standard."
+        },
+        "inputs": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "complete",
+              "incomplete"
+            ]
+          },
+          "minItems": 1
+        }
+      },
+      "required": [],
+      "additionalProperties": false,
+      "description": "A condition holds when the answer is one of those listed. There is no \"not\" and no \"otherwise\"."
+    }
+  }
+}

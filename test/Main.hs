@@ -28,7 +28,7 @@ import Test.Tasty (TestTree, defaultMain, testGroup)
 import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
 import Test.Tasty.QuickCheck
   ( Gen, Property, arbitrary, choose, conjoin, counterexample, elements, forAll
-  , frequency, listOf, listOf1, oneof, shuffle, sublistOf, suchThat, suchThatMap
+  , frequency, ioProperty, listOf, listOf1, oneof, shuffle, sublistOf, suchThat, suchThatMap
   , testProperty, vectorOf, (===) )
 
 import Assay.Collector.Receipt (Gathered(..))
@@ -61,6 +61,7 @@ import qualified Warden.Data.V1.Decision as WireDecision
 import qualified Warden.Data.V1.Policy as WirePolicy
 import qualified Warden.Decide as W
 import ByHand
+import Schema (violations)
 
 main :: IO ()
 main = defaultMain tests
@@ -90,6 +91,8 @@ tests = testGroup "Assay"
   , wardenAnswers
   , wardenDocuments
   , wardenProperties
+  , expectedDocuments
+  , schemas
   ]
 
 -- Helpers ---------------------------------------------------------------------
@@ -1145,6 +1148,20 @@ commandLine = testGroup "The command line"
   , testCase "example and help" $ do
       -- parseArguments ["example"] @?= Right Example
       map parseArguments [["help"], ["--help"], ["-h"]] @?= replicate 3 (Right Help)
+
+  , testCase "version names each program and every kind of document it reads or writes" $ do
+      map parseArguments [["version"], ["--version"]] @?= replicate 2 (Right Version)
+      map Warden.parseArguments [["version"], ["--version"]] @?= replicate 2 (Right Warden.Version)
+      map (take 1 . words) [versionText, Warden.versionText] @?= [["assay"], ["warden"]]
+      -- The same package, so the same version.
+      map (take 1 . drop 1 . words) [versionText] @?= map (take 1 . drop 1 . words) [Warden.versionText]
+      filter (not . (`Text.isInfixOf` Text.pack versionText))
+        [ algebraVersion, WireStandard.version, WireReport.version, WireReceipt.version
+        , WireDossier.version, WireSelection.version, WireExplanation.version ]
+        @?= []
+      filter (not . (`Text.isInfixOf` Text.pack Warden.versionText))
+        [ WirePolicy.version, WireDossier.version, WireDecision.version, WireBrief.version ]
+        @?= []
 
   , testCase "Documents are read as they are on disk" $ do
       let options = AssessOptions
@@ -2930,3 +2947,232 @@ wardenProperties = testGroup "The Warden: properties of a decision"
         admitting rows $ \policy -> admitting shuffled $ \reordered ->
           kindOf (W.decide reordered found).ruling === kindOf (W.decide policy found).ruling
   ]
+
+-- What the programs write from the worked example ---------------------
+
+expectedFile :: FilePath -> FilePath
+expectedFile file = "fixtures/by-hand/expected/" ++ file
+
+-- Coil A's documents, asked about a coil they are not about.
+dossierNotAssessed :: IO ByteString
+dossierNotAssessed = do
+  docs <- wholeCoil "A"
+  pure (dossierBytes (assessDocuments Documents
+    { subject = SubjectId "coil-Z", standard = docs.standard, receipt = docs.receipt, reports = docs.reports }))
+
+-- The rulings kept under `expected/rulings`: the coil asked about, the
+-- reference, whether the directory has a policy of its own (P-1 with
+-- one change) and the dossiers handed in. This is the list in
+-- `fixtures/by-hand/expected/regenerate`, which writes the files.
+rulingCases :: [(String, String, Maybe String, Bool, [String])]
+rulingCases =
+  [ ("permitted",                    "B", Nothing,  False, ["B"])
+  , ("forbidden",                    "C", Nothing,  False, seven)
+  , ("referred",                     "A", Just "B", False, seven)
+  , ("referred-against-reference",   "A", Just "B", True,  seven)
+  , ("referred-possibly",            "G", Nothing,  True,  seven)
+  , ("referred-inputs-incomplete",   "B", Nothing,  True,  ["B", "not assessed"])
+  , ("out-of-scope",                 "A", Nothing,  True,  seven)
+  , ("undetermined-no-row-applies",  "B", Nothing,  True,  ["B"])
+  , ("undetermined-not-established", "A", Nothing,  True,  seven)
+  , ("not-decided",                  "Z", Nothing,  False, seven)
+  , ("not-decided-policy-refused",   "A", Nothing,  True,  seven)
+  ]
+  where
+    seven = ["A", "B", "C", "D", "E", "F", "G"]
+
+rulingPolicy :: String -> Bool -> FilePath
+rulingPolicy name own = if own then expectedFile ("rulings/" ++ name ++ "/policy.json") else policyFile
+
+rulingResult :: (String, String, Maybe String, Bool, [String]) -> IO W.Result
+rulingResult (name, coil, reference, own, handed) = do
+  policy   <- BS.readFile (rulingPolicy name own)
+  dossiers <- mapM (\one -> if one == "not assessed" then dossierNotAssessed else coilDossier one) handed
+  pure (W.decideDocuments W.Documents
+    { subject = Text.pack ("coil-" ++ coil), reference = fmap (Text.pack . ("coil-" ++)) reference
+    , policy = policy, dossiers = dossiers })
+
+-- A kept file holds exactly what is written now.
+keeps :: FilePath -> LazyBytes.ByteString -> IO ()
+keeps file bytes = do
+  kept <- BS.readFile (expectedFile file)
+  if kept == LazyBytes.toStrict bytes
+    then pure ()
+    else assertFailure (expectedFile file ++ " is not what is written now. If the change is meant, run "
+                        ++ expectedFile "regenerate" ++ " and read the diff.")
+
+expectedDocuments :: TestTree
+expectedDocuments = testGroup "The documents kept under fixtures/by-hand/expected"
+  [ testCase "A dossier for each coil, and one that was not assessed" $ do
+      mapM_ (\(coil, _) -> keeps ("dossiers/coil-" ++ coil ++ ".json") . LazyBytes.fromStrict =<< coilDossier coil) onDisk
+      keeps "dossiers/not-assessed.json" . LazyBytes.fromStrict =<< dossierNotAssessed
+
+  , testCase "The selection over the seven coils, and its explanation" $ do
+      seven <- sevenCoils
+      keeps "selection.json" (WireSelection.encode (selectDossiers seven))
+      keeps "explanation.json" (WireExplanation.encode (explainDossiers seven))
+
+  , testGroup "A decision and a brief for every kind of ruling"
+      [ testCase name $ do
+          result <- rulingResult one
+          keeps ("rulings/" ++ name ++ "/decision.json") (WireDecision.encode result)
+          keeps ("rulings/" ++ name ++ "/brief.json") (WireBrief.encode result)
+      | one@(name, _, _, _, _) <- rulingCases ]
+
+  , testCase "Between them the rulings kept are every kind there is" $ do
+      results <- mapM rulingResult rulingCases
+      let kinds = [ case result of
+                      W.NotMade _ -> "not decided"
+                      W.Made made -> kindOf made.decision.ruling ++ possibly made.decision.ruling
+                  | result <- results ]
+          possibly (W.Referred _ (_ : _)) = ", possibly others"
+          possibly _                      = ""
+      Set.fromList kinds @?= Set.fromList
+        [ "permitted", "forbidden", "referred", "referred, possibly others", "out of scope"
+        , "undetermined", "not decided" ]
+      -- Both causes of an undetermined ruling.
+      [ cause | W.Made made <- results, W.Undetermined cause <- [made.decision.ruling] ]
+        @?= [W.NoRowApplies, W.NotSettled ("7" :| [])]
+  ]
+
+-- The schemas ---------------------------------------------------------------------
+
+schemaFile :: String -> FilePath
+schemaFile name = "schemas/" ++ name ++ ".schema.json"
+
+readJson :: FilePath -> IO J.Value
+readJson file = do
+  bytes <- BS.readFile file
+  either (\problem -> assertFailure (file ++ ": " ++ Text.unpack problem)) pure (strictValue bytes)
+
+-- The complaints a schema has about a document, if it has any.
+complaints :: J.Value -> ByteString -> [String]
+complaints schema bytes =
+  case strictValue bytes of
+    Left problem -> ["not JSON: " ++ Text.unpack problem]
+    Right value  -> violations schema value
+
+conforms :: String -> J.Value -> ByteString -> IO ()
+conforms what schema bytes =
+  case complaints schema bytes of
+    []    -> pure ()
+    found -> assertFailure (unlines ((what ++ " does not conform:") : take 12 found))
+
+conformsTo :: J.Value -> LazyBytes.ByteString -> Property
+conformsTo schema bytes =
+  let found = complaints schema (LazyBytes.toStrict bytes)
+  in counterexample (unlines (take 12 found)) (null found)
+
+-- A document the decoder reads, changed three ways it must not read.
+-- The schema has to agree on all four.
+agreesOnRefusals :: String -> Text -> Text -> (ByteString -> Bool) -> FilePath -> TestTree
+agreesOnRefusals name versionField requiredField readable file =
+  testCase ("The schema and the decoder refuse the same broken documents: " ++ name) $ do
+    schema   <- readJson (schemaFile name)
+    original <- readJson file
+    let changed how = case original of
+          J.Object fields -> LazyBytes.toStrict (J.encode (J.Object (how fields)))
+          _               -> ""
+        verdict bytes = (readable bytes, null (complaints schema bytes))
+    verdict (changed (\fields -> fields)) @?= (True, True)
+    verdict (changed (KeyMap.insert "unheard_of" J.Null)) @?= (False, False)
+    verdict (changed (KeyMap.insert (Key.fromText versionField) (J.String "some-other/v9"))) @?= (False, False)
+    verdict (changed (KeyMap.delete (Key.fromText requiredField))) @?= (False, False)
+
+-- A dossier written for an assessment, with the evidence given.
+dossierFor :: Reconciled -> Assessment -> LazyBytes.ByteString
+dossierFor evidence assessment =
+  WireDossier.encode (Assessed Dossier
+    { algebra = algebraVersion, standard = named "standard", receipt = named "receipt"
+    , subject = abc, collector = CollectorRef "ci"
+    , evidence = evidence, assessment = assessment })
+
+schemas :: TestTree
+schemas = testGroup "The schemas describe what is read and written"
+  [ testCase "Each schema is named for the version its module reads or writes" $ do
+      titles <- mapM (\(name, _) -> (.> "title") <$> readJson (schemaFile name)) versions
+      titles @?= [ J.String version | (_, version) <- versions ]
+
+  , testCase "The standards, reports, receipts and policies in this repository conform" $ do
+      standard <- readJson (schemaFile "assay-standard.v1")
+      report   <- readJson (schemaFile "assay-report.v1")
+      receipt  <- readJson (schemaFile "assay-receipt.v1")
+      policy   <- readJson (schemaFile "warden-policy.v1")
+      mapM_ (\file -> conforms file standard =<< BS.readFile file) [standardFile, ".assay/standard.json"]
+      mapM_ (\file -> conforms file report =<< BS.readFile file)
+            [ coilFile coil bench | (coil, benches) <- onDisk, bench <- benches ]
+      mapM_ (\file -> conforms file receipt =<< BS.readFile file) [ receiptFile coil | (coil, _) <- onDisk ]
+      mapM_ (\file -> conforms file policy =<< BS.readFile file)
+            (policyFile : ".assay/policy.json" : [ rulingPolicy name True | (name, _, _, True, _) <- rulingCases ])
+
+  , agreesOnRefusals "assay-standard.v1" "standard" "probes" (isRight . WireStandard.decode) standardFile
+  , agreesOnRefusals "assay-report.v1" "report" "claim" (isRight . WireReport.decode) (coilFile "A" "tensile")
+  , agreesOnRefusals "assay-receipt.v1" "receipt" "collector" (isRight . WireReceipt.decode) (receiptFile "A")
+  , agreesOnRefusals "warden-policy.v1" "policy" "act" (isRight . WirePolicy.decode) policyFile
+
+  , testCase "The documents kept under expected conform" $ do
+      dossier     <- readJson (schemaFile "assay-dossier.v1")
+      selection'  <- readJson (schemaFile "assay-selection.v1")
+      explanation <- readJson (schemaFile "assay-explanation.v1")
+      decision    <- readJson (schemaFile "warden-decision.v1")
+      brief'      <- readJson (schemaFile "warden-brief.v1")
+      let kept schema file = conforms (expectedFile file) schema =<< BS.readFile (expectedFile file)
+      mapM_ (kept dossier) ("dossiers/not-assessed.json" : [ "dossiers/coil-" ++ coil ++ ".json" | (coil, _) <- onDisk ])
+      kept selection' "selection.json"
+      kept explanation "explanation.json"
+      mapM_ (\(name, _, _, _, _) -> do
+               kept decision ("rulings/" ++ name ++ "/decision.json")
+               kept brief' ("rulings/" ++ name ++ "/brief.json"))
+            rulingCases
+
+  , testCase "Every coil, under every policy kept, with and without a reference: the decision and the brief conform" $ do
+      decision <- readJson (schemaFile "warden-decision.v1")
+      brief'   <- readJson (schemaFile "warden-brief.v1")
+      seven    <- sevenCoils
+      policies <- mapM BS.readFile (policyFile : [ rulingPolicy name True | (name, _, _, True, _) <- rulingCases ])
+      sequence_
+        [ do conforms (what ++ ", decision") decision (LazyBytes.toStrict (WireDecision.encode result))
+             conforms (what ++ ", brief") brief' (LazyBytes.toStrict (WireBrief.encode result))
+        | (number, policy) <- zip [0 :: Int ..] policies
+        , subject <- ["A", "B", "C", "D", "E", "F", "G", "Z"]
+        , reference <- [Nothing, Just "B", Just "G"]
+        , cohort <- [seven, take 2 seven]
+        , let what   = "policy " ++ show number ++ ", coil " ++ subject ++ " against " ++ show reference
+              result = W.decideDocuments W.Documents
+                { subject = Text.pack ("coil-" ++ subject), reference = fmap (Text.pack . ("coil-" ++)) reference
+                , policy = policy, dossiers = cohort } ]
+
+  , testProperty "Any assessment, written as a dossier, conforms" $
+      ioProperty $ do
+        schema <- readJson (schemaFile "assay-dossier.v1")
+        pure $ forAll genCase $ \(plan, slots) ->
+          conformsTo schema (dossierFor
+            Reconciled
+              { slots = Map.fromList [ (probe.id, Map.findWithDefault nothingSubmitted probe.id slots) | probe <- plan.probes ]
+              , admitted = Map.empty, answered = Map.empty, refusals = [], extraneous = [], unreceived = [] }
+            (assess plan slots))
+
+  , testProperty "Any reconciliation, written as a dossier, conforms: refusals, conflicts and what was set aside" $
+      ioProperty $ do
+        schema <- readJson (schemaFile "assay-dossier.v1")
+        pure $ forAll (listOf genItem) $ \items ->
+          withCiPlan $ \plan ->
+            let (reconciled, assessment) = assessSubmissions plan (receiptOf items) (submitted items)
+            in conformsTo schema (dossierFor reconciled assessment)
+
+  , testProperty "Any selection, and its explanation, conform" $
+      ioProperty $ do
+        selection'  <- readJson (schemaFile "assay-selection.v1")
+        explanation <- readJson (schemaFile "assay-explanation.v1")
+        pure $ forAll (listOf genInput) $ \inputs -> conjoin
+          [ conformsTo selection' (WireSelection.encode (select inputs))
+          , conformsTo explanation (WireExplanation.encode (explain inputs)) ]
+  ]
+  where
+    versions :: [(String, Text)]
+    versions =
+      [ ("assay-standard.v1", WireStandard.version), ("assay-report.v1", WireReport.version)
+      , ("assay-receipt.v1", WireReceipt.version), ("assay-dossier.v1", WireDossier.version)
+      , ("assay-selection.v1", WireSelection.version), ("assay-explanation.v1", WireExplanation.version)
+      , ("warden-policy.v1", WirePolicy.version), ("warden-decision.v1", WireDecision.version)
+      , ("warden-brief.v1", WireBrief.version) ]

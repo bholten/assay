@@ -26,6 +26,7 @@ main = do
       exitWith (ExitFailure 2)
 
     Right Help                 -> putStr usage
+    Right Version              -> putStr versionText
     Right (Decide options)     -> run Decision.encode options
     Right (WriteBrief options) -> run Brief.encode options
 
