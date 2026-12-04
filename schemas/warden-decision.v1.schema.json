@@ -1,0 +1,944 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "warden-decision/v1",
+  "description": "The Warden's output: a ruling on one subject under one policy, and how it was reached. It is a pure function of the policy, the dossiers and the question, so its bytes can be recomputed and compared. `ruling` is `permitted`, `forbidden`, `referred`, `out_of_scope` or `undetermined`. `rows` has one entry per row of the policy, in the policy's order. `outcome` is `not_decided` when no decision could be made, which is not a ruling.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/decided"
+    },
+    {
+      "$ref": "#/$defs/not_decided"
+    }
+  ],
+  "$defs": {
+    "decided": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "decision": {
+              "const": "warden-decision/v1"
+            },
+            "outcome": {
+              "const": "decided"
+            },
+            "policy": {
+              "$ref": "#/$defs/document"
+            },
+            "act": {
+              "type": "string"
+            },
+            "subject": {
+              "type": "string"
+            },
+            "ruling": {
+              "enum": [
+                "permitted",
+                "forbidden",
+                "out_of_scope"
+              ]
+            },
+            "dossiers": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/document"
+              }
+            },
+            "case": {
+              "$ref": "#/$defs/case"
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/row"
+              }
+            },
+            "reference": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "decision",
+            "outcome",
+            "policy",
+            "act",
+            "subject",
+            "ruling",
+            "dossiers",
+            "case",
+            "rows"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "decision": {
+              "const": "warden-decision/v1"
+            },
+            "outcome": {
+              "const": "decided"
+            },
+            "policy": {
+              "$ref": "#/$defs/document"
+            },
+            "act": {
+              "type": "string"
+            },
+            "subject": {
+              "type": "string"
+            },
+            "ruling": {
+              "const": "referred"
+            },
+            "to": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            },
+            "possibly": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "row": {
+                    "type": "string"
+                  },
+                  "to": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "row",
+                  "to"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "dossiers": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/document"
+              }
+            },
+            "case": {
+              "$ref": "#/$defs/case"
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/row"
+              }
+            },
+            "reference": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "decision",
+            "outcome",
+            "policy",
+            "act",
+            "subject",
+            "ruling",
+            "to",
+            "possibly",
+            "dossiers",
+            "case",
+            "rows"
+          ],
+          "additionalProperties": false,
+          "description": "`to` are the parties of the refer rows that apply. `possibly` are those of refer rows that rest on an answer not established. The two are never merged."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "decision": {
+              "const": "warden-decision/v1"
+            },
+            "outcome": {
+              "const": "decided"
+            },
+            "policy": {
+              "$ref": "#/$defs/document"
+            },
+            "act": {
+              "type": "string"
+            },
+            "subject": {
+              "type": "string"
+            },
+            "ruling": {
+              "const": "undetermined"
+            },
+            "cause": {
+              "const": "no_row_applies"
+            },
+            "dossiers": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/document"
+              }
+            },
+            "case": {
+              "$ref": "#/$defs/case"
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/row"
+              }
+            },
+            "reference": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "decision",
+            "outcome",
+            "policy",
+            "act",
+            "subject",
+            "ruling",
+            "cause",
+            "dossiers",
+            "case",
+            "rows"
+          ],
+          "additionalProperties": false,
+          "description": "No row applies. Silence is never assent."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "decision": {
+              "const": "warden-decision/v1"
+            },
+            "outcome": {
+              "const": "decided"
+            },
+            "policy": {
+              "$ref": "#/$defs/document"
+            },
+            "act": {
+              "type": "string"
+            },
+            "subject": {
+              "type": "string"
+            },
+            "ruling": {
+              "const": "undetermined"
+            },
+            "cause": {
+              "const": "not_established"
+            },
+            "open": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            },
+            "dossiers": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/document"
+              }
+            },
+            "case": {
+              "$ref": "#/$defs/case"
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/row"
+              }
+            },
+            "reference": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "decision",
+            "outcome",
+            "policy",
+            "act",
+            "subject",
+            "ruling",
+            "cause",
+            "open",
+            "dossiers",
+            "case",
+            "rows"
+          ],
+          "additionalProperties": false,
+          "description": "`open` are the rows that could change the ruling and rest on an answer not established."
+        }
+      ]
+    },
+    "not_decided": {
+      "type": "object",
+      "properties": {
+        "decision": {
+          "const": "warden-decision/v1"
+        },
+        "outcome": {
+          "const": "not_decided"
+        },
+        "policy": {
+          "$ref": "#/$defs/document"
+        },
+        "subject": {
+          "type": "string"
+        },
+        "dossiers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/document"
+          }
+        },
+        "obstacles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/obstacle"
+          },
+          "minItems": 1
+        },
+        "reference": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "decision",
+        "outcome",
+        "policy",
+        "subject",
+        "dossiers",
+        "obstacles"
+      ],
+      "additionalProperties": false
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "The SHA-256 of a document's bytes, in lowercase hexadecimal."
+    },
+    "document": {
+      "type": "object",
+      "properties": {
+        "sha256": {
+          "$ref": "#/$defs/digest"
+        }
+      },
+      "required": [
+        "sha256"
+      ],
+      "additionalProperties": false
+    },
+    "asked": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "question": {
+              "enum": [
+                "standing",
+                "eligibility",
+                "cohort",
+                "against_reference",
+                "inputs"
+              ]
+            },
+            "one_of": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            },
+            "result": {
+              "enum": [
+                "holds",
+                "fails",
+                "not_established"
+              ]
+            }
+          },
+          "required": [
+            "question",
+            "one_of",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "question": {
+              "const": "flag"
+            },
+            "flag": {
+              "type": "string"
+            },
+            "one_of": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            },
+            "result": {
+              "enum": [
+                "holds",
+                "fails",
+                "not_established"
+              ]
+            }
+          },
+          "required": [
+            "question",
+            "flag",
+            "one_of",
+            "result"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "row": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "outcome": {
+              "enum": [
+                "permit",
+                "forbid"
+              ]
+            },
+            "state": {
+              "enum": [
+                "applies",
+                "does_not_apply",
+                "open"
+              ]
+            },
+            "asked": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/asked"
+              }
+            }
+          },
+          "required": [
+            "id",
+            "outcome",
+            "state",
+            "asked"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "outcome": {
+              "const": "refer"
+            },
+            "to": {
+              "type": "string"
+            },
+            "state": {
+              "enum": [
+                "applies",
+                "does_not_apply",
+                "open"
+              ]
+            },
+            "asked": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/asked"
+              }
+            }
+          },
+          "required": [
+            "id",
+            "outcome",
+            "to",
+            "state",
+            "asked"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "case": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "standards": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/document"
+              }
+            }
+          },
+          "required": [
+            "standards"
+          ],
+          "additionalProperties": false,
+          "description": "Out of scope: only the standards are given."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "standards": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/document"
+              }
+            },
+            "standing": {
+              "type": "object",
+              "properties": {
+                "answer": {
+                  "enum": [
+                    "eligible",
+                    "rejected",
+                    "unresolved",
+                    "divided",
+                    "unplaced"
+                  ]
+                },
+                "arises": {
+                  "const": false
+                },
+                "not_established": {
+                  "enum": [
+                    "dossiers_differ",
+                    "no_such_rule",
+                    "several_questions"
+                  ]
+                }
+              },
+              "required": [],
+              "additionalProperties": false,
+              "oneOf": [
+                {
+                  "required": [
+                    "answer"
+                  ]
+                },
+                {
+                  "required": [
+                    "arises"
+                  ]
+                },
+                {
+                  "required": [
+                    "not_established"
+                  ]
+                }
+              ]
+            },
+            "eligibility": {
+              "type": "object",
+              "properties": {
+                "answer": {
+                  "enum": [
+                    "substantive",
+                    "vacuous"
+                  ]
+                },
+                "arises": {
+                  "const": false
+                },
+                "not_established": {
+                  "enum": [
+                    "dossiers_differ",
+                    "no_such_rule",
+                    "several_questions"
+                  ]
+                }
+              },
+              "required": [],
+              "additionalProperties": false,
+              "oneOf": [
+                {
+                  "required": [
+                    "answer"
+                  ]
+                },
+                {
+                  "required": [
+                    "arises"
+                  ]
+                },
+                {
+                  "required": [
+                    "not_established"
+                  ]
+                }
+              ]
+            },
+            "cohort": {
+              "type": "object",
+              "properties": {
+                "answer": {
+                  "enum": [
+                    "only_candidate",
+                    "set_apart",
+                    "unranked",
+                    "alone_on_front",
+                    "on_front_with_others",
+                    "dominated"
+                  ]
+                },
+                "arises": {
+                  "const": false
+                },
+                "not_established": {
+                  "enum": [
+                    "dossiers_differ",
+                    "no_such_rule",
+                    "several_questions"
+                  ]
+                }
+              },
+              "required": [],
+              "additionalProperties": false,
+              "oneOf": [
+                {
+                  "required": [
+                    "answer"
+                  ]
+                },
+                {
+                  "required": [
+                    "arises"
+                  ]
+                },
+                {
+                  "required": [
+                    "not_established"
+                  ]
+                }
+              ]
+            },
+            "against_reference": {
+              "type": "object",
+              "properties": {
+                "answer": {
+                  "enum": [
+                    "ahead",
+                    "level",
+                    "mixed",
+                    "behind",
+                    "not_compared"
+                  ]
+                },
+                "arises": {
+                  "const": false
+                },
+                "not_established": {
+                  "enum": [
+                    "dossiers_differ",
+                    "no_such_rule",
+                    "several_questions"
+                  ]
+                },
+                "axes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1
+                },
+                "reason": {
+                  "enum": [
+                    "no_reference",
+                    "reference_absent",
+                    "not_eligible",
+                    "different_questions",
+                    "not_placed",
+                    "different_axes_apply",
+                    "no_axis_applies"
+                  ]
+                }
+              },
+              "required": [],
+              "additionalProperties": false,
+              "oneOf": [
+                {
+                  "required": [
+                    "answer"
+                  ]
+                },
+                {
+                  "required": [
+                    "arises"
+                  ]
+                },
+                {
+                  "required": [
+                    "not_established"
+                  ]
+                }
+              ]
+            },
+            "flags": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "answer": {
+                    "enum": [
+                      "fired",
+                      "not_fired",
+                      "vacuous",
+                      "not_evaluated"
+                    ]
+                  },
+                  "arises": {
+                    "const": false
+                  },
+                  "not_established": {
+                    "enum": [
+                      "dossiers_differ",
+                      "no_such_rule",
+                      "several_questions"
+                    ]
+                  }
+                },
+                "required": [],
+                "additionalProperties": false,
+                "oneOf": [
+                  {
+                    "required": [
+                      "answer"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "arises"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "not_established"
+                    ]
+                  }
+                ]
+              },
+              "description": "The flags this policy asks about, by rule."
+            },
+            "inputs": {
+              "type": "object",
+              "properties": {
+                "answer": {
+                  "enum": [
+                    "complete",
+                    "incomplete"
+                  ]
+                },
+                "arises": {
+                  "const": false
+                },
+                "not_established": {
+                  "enum": [
+                    "dossiers_differ",
+                    "no_such_rule",
+                    "several_questions"
+                  ]
+                }
+              },
+              "required": [],
+              "additionalProperties": false,
+              "oneOf": [
+                {
+                  "required": [
+                    "answer"
+                  ]
+                },
+                {
+                  "required": [
+                    "arises"
+                  ]
+                },
+                {
+                  "required": [
+                    "not_established"
+                  ]
+                }
+              ]
+            }
+          },
+          "required": [
+            "standards",
+            "standing",
+            "eligibility",
+            "cohort",
+            "against_reference",
+            "flags",
+            "inputs"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "obstacle": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "obstacle": {
+              "const": "policy_unreadable"
+            },
+            "detail": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "obstacle",
+            "detail"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "obstacle": {
+              "const": "policy_refused"
+            },
+            "problems": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/policy_problem"
+              },
+              "minItems": 1
+            }
+          },
+          "required": [
+            "obstacle",
+            "problems"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "obstacle": {
+              "enum": [
+                "reference_is_subject",
+                "no_dossier_about_subject"
+              ]
+            }
+          },
+          "required": [
+            "obstacle"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "policy_problem": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "problem": {
+              "enum": [
+                "no_standards",
+                "no_rows",
+                "unnamed_row"
+              ]
+            }
+          },
+          "required": [
+            "problem"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "problem": {
+              "enum": [
+                "duplicate_row",
+                "unconditional_row",
+                "unnamed_party"
+              ]
+            },
+            "row": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "problem",
+            "row"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "problem": {
+              "const": "repeated_question"
+            },
+            "row": {
+              "type": "string"
+            },
+            "question": {
+              "enum": [
+                "standing",
+                "eligibility",
+                "cohort",
+                "against_reference",
+                "inputs"
+              ]
+            }
+          },
+          "required": [
+            "problem",
+            "row",
+            "question"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "problem": {
+              "const": "repeated_question"
+            },
+            "row": {
+              "type": "string"
+            },
+            "question": {
+              "const": "flag"
+            },
+            "flag": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "problem",
+            "row",
+            "question",
+            "flag"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

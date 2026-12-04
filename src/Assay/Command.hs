@@ -27,6 +27,7 @@ module Assay.Command
   , SelectOptions(..)
   , parseArguments
   , usage
+  , versionText
   , readDocuments
   , readGathered
   , readDossiers
@@ -38,18 +39,27 @@ import Control.Exception (IOException, try)
 import qualified Data.ByteString as BS
 import Data.List (isPrefixOf)
 import qualified Data.Text as Text
+import Data.Version (showVersion)
 
 import Assay.Collector.Receipt (Gathered(..))
 import Assay.Core.Algebra
 import Assay.Core.Selection (Selection(..))
+import qualified Assay.Data.V1.Dossier as Dossier
+import qualified Assay.Data.V1.Explanation as Explanation
+import qualified Assay.Data.V1.Receipt as Receipt
+import qualified Assay.Data.V1.Report as Report
 import Assay.Data.V1.Selection (causeName, recommendationName)
+import qualified Assay.Data.V1.Selection as Selection
+import qualified Assay.Data.V1.Standard as Standard
 import Assay.Dossier
+import qualified Paths_assay as Package
 
 data Invocation
   = Assess AssessOptions
   | Select SelectOptions
   | Explain SelectOptions
   | ReceiptCreate ReceiptOptions
+  | Version
   | Help
   deriving (Eq, Show)
 
@@ -90,6 +100,7 @@ usage = unlines
   , "  assay receipt create --collector WHO --subject WHAT [--output FILE]"
   , "                          [--from SOURCE PROBE=REPORT | PROBE=REPORT]..."
   , "                          [--note PROBE=REMARK]..."
+  , "  assay version"
   , "  assay help"
   , ""
   , "assess   Assess one subject. Reads a standard, the collector's receipt and"
@@ -110,6 +121,7 @@ usage = unlines
   , "         who answered for the one report that follows. --note records why"
   , "         a probe has no report. Reports are not opened: nothing a report"
   , "         says about itself reaches the receipt."
+  , "version  Which assay this is, and the documents it reads and writes."
   , ""
   , "Exit status:"
   , "  0  an assessment or a selection was made, whatever it says"
@@ -117,10 +129,26 @@ usage = unlines
   , "  2  wrong usage, or a file could not be read"
   ]
 
+-- Which program this is: the package's version, the procedure by
+-- which it assesses, and every kind of document it reads or writes.
+-- Whoever runs it can record this beside what it wrote. The documents
+-- carry their own versions, so this adds nothing to a dossier.
+versionText :: String
+versionText = unlines
+  [ "assay " ++ showVersion Package.version
+  , "algebra  " ++ Text.unpack algebraVersion
+  , "reads    " ++ listed [Standard.version, Report.version, Receipt.version, Dossier.version]
+  , "writes   " ++ listed [Dossier.version, Selection.version, Explanation.version, Receipt.version]
+  ]
+  where
+    listed = Text.unpack . Text.intercalate ", "
+
 parseArguments :: [String] -> Either String Invocation
 parseArguments arguments =
   case arguments of
     []               -> Left "no command given"
+    ["version"]      -> Right Version
+    ["--version"]    -> Right Version
     ["help"]         -> Right Help
     ["--help"]       -> Right Help
     ["-h"]           -> Right Help

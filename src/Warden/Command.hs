@@ -25,6 +25,7 @@ module Warden.Command
   , Options(..)
   , parseArguments
   , usage
+  , versionText
   , readDocuments
   , summary
   ) where
@@ -34,14 +35,21 @@ import qualified Data.ByteString as BS
 import Data.List (isPrefixOf)
 import qualified Data.List.NonEmpty as NE
 import qualified Data.Text as Text
+import Data.Version (showVersion)
 
+import qualified Assay.Data.V1.Dossier as Dossier
+import qualified Paths_assay as Package
 import Warden.Core.Decision
+import qualified Warden.Data.V1.Brief as Brief
 import Warden.Data.V1.Decision (rulingName)
+import qualified Warden.Data.V1.Decision as Decision
+import qualified Warden.Data.V1.Policy as Policy
 import Warden.Decide
 
 data Invocation
   = Decide Options
   | WriteBrief Options
+  | Version
   | Help
   deriving (Eq, Show)
 
@@ -61,6 +69,7 @@ usage = unlines
   , "                [--output FILE] DOSSIER..."
   , "  warden brief  --policy FILE --subject WHAT [--against WHAT]"
   , "                [--output FILE] DOSSIER..."
+  , "  warden version"
   , "  warden help"
   , ""
   , "decide  Rule on one subject. Reads a policy and the dossiers Assay wrote,"
@@ -72,6 +81,7 @@ usage = unlines
   , "brief   The same decision, with what to look at written out: the rows that"
   , "        made the ruling what it is, and for each question they asked, the"
   , "        parts of the dossiers and of Assay's explanation it was read off."
+  , "version Which warden this is, and the documents it reads and writes."
   , ""
   , "Exit status:"
   , "  0  a decision was made, whatever its ruling"
@@ -79,10 +89,24 @@ usage = unlines
   , "  2  wrong usage, or a file could not be read"
   ]
 
+-- Which program this is, and every kind of document it reads or
+-- writes. It is built with Assay, in one package, so the two share a
+-- version.
+versionText :: String
+versionText = unlines
+  [ "warden " ++ showVersion Package.version
+  , "reads    " ++ listed [Policy.version, Dossier.version]
+  , "writes   " ++ listed [Decision.version, Brief.version]
+  ]
+  where
+    listed = Text.unpack . Text.intercalate ", "
+
 parseArguments :: [String] -> Either String Invocation
 parseArguments arguments =
   case arguments of
     []              -> Left "no command given"
+    ["version"]     -> Right Version
+    ["--version"]   -> Right Version
     ["help"]        -> Right Help
     ["--help"]      -> Right Help
     ["-h"]          -> Right Help

@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "assay-report/v1",
+  "description": "What one source says about one subject, for one probe. Everything in it is a claim, `probe` and `subject` included: which probe and subject it counts for is the receipt's word. A number must be an exact decimal of at most 34 significant digits.",
+  "type": "object",
+  "properties": {
+    "report": {
+      "const": "assay-report/v1"
+    },
+    "probe": {
+      "type": "string"
+    },
+    "subject": {
+      "type": "string"
+    },
+    "claim": {
+      "enum": [
+        "satisfied",
+        "violated",
+        "not_applicable",
+        "inconclusive"
+      ]
+    },
+    "observations": {
+      "type": "object",
+      "additionalProperties": {
+        "type": [
+          "number",
+          "string",
+          "boolean"
+        ],
+        "description": "A number, a string, or true/false."
+      }
+    },
+    "summary": {
+      "type": "string",
+      "description": "For a person. Nothing in Assay reads it."
+    }
+  },
+  "required": [
+    "report",
+    "probe",
+    "subject",
+    "claim"
+  ],
+  "additionalProperties": false
+}
