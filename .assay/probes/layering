@@ -40,9 +40,9 @@ sources() {
 
 core=$(imports src/Assay/Core/*.hs)
 # shellcheck disable=SC2046
-everything=$(imports $(sources src app warden test fixtures))
+everything=$(imports $(sources src apps test fixtures))
 # shellcheck disable=SC2046
-assay=$(imports $(sources src/Assay app))
+assay=$(imports $(sources src/Assay apps/assay))
 # shellcheck disable=SC2046
 warden=$(imports /dev/null $(sources src/Warden/Core))
 
