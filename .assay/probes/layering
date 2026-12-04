@@ -20,10 +20,24 @@
 # It reads import lines and nothing else, so it misses IO reached
 # through a module it does not list, and anything hidden behind CPP.
 #
-#   layering SUBJECT OUT      (run from the package root)
+#   satisfied     the imports were read and counted
+#   inconclusive  a directory this probe reads is not there. The
+#                 sources have moved, and a count of what is left
+#                 would pass for a count of everything
+#
+#   layering SUBJECT OUT [CACHE]
+#
+# Run where SUBJECT is laid out. It keeps nothing between runs.
 set -u
 
 subject=$1 out=$2
+kit=$(dirname "$0")/..
+report() { "$kit/report" layering "$subject" "$@" > "$out"; exit 0; }
+
+for dir in src/Assay/Core src/Warden/Core apps/assay apps test fixtures; do
+  [ -d "$dir" ] || report inconclusive \
+    "there is no $dir here, so the sources are not where this probe reads them"
+done
 
 # The modules a set of files import, one per line, repeats kept.
 imports() {
@@ -32,11 +46,8 @@ imports() {
 }
 count() { grep -cE "$1" || true; }
 
-# Every .hs file under the directories given that exist.
-sources() {
-  for dir in "$@"; do [ -d "$dir" ] && find "$dir" -name '*.hs'; done
-  true
-}
+# Every .hs file under the directories given.
+sources() { find "$@" -name '*.hs'; }
 
 core=$(imports src/Assay/Core/*.hs)
 # shellcheck disable=SC2046
@@ -61,11 +72,11 @@ warden_outward=$(echo "$warden" | grep -E '^Warden\.' | grep -cvE '^Warden\.Core
 
 modules=$(sources src/Assay/Core src/Warden/Core | wc -l | tr -d ' ')
 
-.assay/report layering "$subject" satisfied \
+report satisfied \
   "read the imports of $modules core modules and of every source file" \
   core.wire_imports="$wire" core.io_imports="$io" \
   core.outward_imports="$outward" process.imports="$process" \
   assay.warden_imports="$assay_warden" \
   warden.core_wire_imports="$warden_wire" warden.core_io_imports="$warden_io" \
   warden.core_assay_imports="$warden_assay" \
-  warden.core_outward_imports="$warden_outward" > "$out"
+  warden.core_outward_imports="$warden_outward"

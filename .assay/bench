@@ -1,0 +1,68 @@
+#!/bin/sh
+# Lays a subject out on the bench and runs a command there.
+#
+#   bench SUBJECT DIR COMMAND [ARGUMENT]...
+#
+# The bench is DIR/tree: a second working tree of this repository,
+# kept apart from the one being edited. Before COMMAND runs, the bench
+# holds SUBJECT's files and nothing else, which is checked. So what a
+# probe examines is what its report names, whatever is being edited
+# meanwhile, and whatever an earlier probe left behind.
+#
+# One subject is on the bench at a time (DIR/lock). Going from one
+# subject to the next rewrites only the files that differ, so a build
+# kept outside the bench (DIR/cache) carries over.
+#
+# DIR must be outside this repository's working tree. Tools look in
+# the directories above them for a project (cabal.project, a cargo
+# workspace, .git), and a bench inside the tree would be found to
+# belong to it.
+#
+# The bench's HEAD means nothing: a subject is a tree, laid out as one.
+#
+# Exits with COMMAND's status, or 75 when the bench could not be made
+# to hold SUBJECT, in which case COMMAND was not run.
+set -u
+
+subject=$1 bench=$2
+shift 2
+
+cannot() { echo "assay: $*; nothing was run" >&2; exit 75; }
+
+cd "$(git rev-parse --show-toplevel)" || cannot "this is not a git repository"
+
+tree=$(git rev-parse --quiet --verify "${subject#tree-}^{tree}") \
+  || cannot "git has no tree for the subject $subject"
+
+mkdir -p "$bench" || cannot "cannot make $bench"
+
+waiting=
+until mkdir "$bench/lock" 2>/dev/null; do
+  [ -n "$waiting" ] \
+    || echo "assay: the bench is in use; waiting (if it is not, remove $bench/lock)" >&2
+  waiting=yes
+  sleep 2
+done
+trap 'rmdir "$bench/lock"' EXIT
+trap 'exit 130' INT TERM HUP
+
+if [ ! -e "$bench/tree/.git" ]; then
+  git worktree prune
+  git worktree add --quiet --detach --no-checkout "$bench/tree" HEAD \
+    || cannot "cannot make a working tree at $bench/tree"
+fi
+
+git -C "$bench/tree" read-tree --reset -u "$tree" \
+  && git -C "$bench/tree" clean -ffdxq \
+  || cannot "cannot lay $subject out on the bench"
+
+# The check: the bench's index is that tree, its files are its index,
+# and there is no other file, ignored or not.
+git -C "$bench/tree" update-index -q --refresh
+[ "$(git -C "$bench/tree" write-tree)" = "$tree" ] \
+  && git -C "$bench/tree" diff-files --quiet \
+  && [ -z "$(git -C "$bench/tree" ls-files --others)" ] \
+  || cannot "the bench does not hold exactly $subject"
+
+cd "$bench/tree" || cannot "cannot enter the bench"
+"$@"

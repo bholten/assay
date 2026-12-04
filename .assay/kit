@@ -1,0 +1,41 @@
+#!/bin/sh
+# Prints the name of a subject's kit, and keeps a copy of it.
+#
+#   kit SUBJECT DIR      the copy is DIR/<name>/
+#
+# A kit is what an assessment is made with: the standard, the probe
+# scripts and the report writer (standard.json, probes/, report), as
+# they stand in SUBJECT. Its name is a digest of those, so two
+# subjects assessed with one kit were asked the same question by the
+# same instruments, and a change to any of the three is a new kit.
+#
+# The copy is taken from git's objects and not from the working tree.
+# So it cannot change while a run is under way, and it can be used on
+# a subject that holds another kit, or none.
+set -eu
+
+subject=$1 dir=$2
+
+cd "$(git rev-parse --show-toplevel)"
+
+tree=$(git rev-parse --quiet --verify "${subject#tree-}^{tree}") \
+  || { echo "assay: git has no tree for the subject $subject" >&2; exit 1; }
+
+parts=
+for part in standard.json report probes; do
+  id=$(git rev-parse --quiet --verify "$tree:.assay/$part") \
+    || { echo "assay: $subject has no .assay/$part, so no kit" >&2; exit 1; }
+  parts="$parts$id "
+done
+name=$(echo "$parts" | git hash-object --stdin)
+
+if [ ! -d "$dir/$name" ]; then
+  mkdir -p "$dir"
+  copy=$(mktemp -d "$dir/copy.XXXXXX")
+  git archive "$tree" .assay/standard.json .assay/report .assay/probes \
+    | tar -x -C "$copy" --strip-components=1
+  [ -d "$dir/$name" ] || mv "$copy" "$dir/$name"
+  rm -rf "$copy"
+fi
+
+echo "$name"

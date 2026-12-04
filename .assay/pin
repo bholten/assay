@@ -1,0 +1,53 @@
+#!/bin/sh
+# Makes a policy list a standard as the standard now stands.
+#
+#   pin POLICY STANDARD
+#
+# A policy names the standards it rules under by the digest of their
+# bytes, so every edit to the standard leaves the policy naming
+# something that is no longer there, and every subject out of scope.
+# This writes the new digest where the old one was, and changes
+# nothing else in the file.
+#
+# It does the copying, and not the agreeing. Listing a standard is
+# the policy's author saying its rulings may rest on that rubric, and
+# the edit this makes is theirs to read and commit. A policy that
+# lists several standards is saying something about each, so which
+# one gives way is not guessed at: that edit is made by hand.
+set -eu
+
+policy=$1 standard=$2
+
+digest() {
+  if command -v sha256sum > /dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi \
+    | cut -d' ' -f1
+}
+
+new=$(digest "$standard")
+listed=$(jq -r '.standards[].sha256' "$policy")
+
+if echo "$listed" | grep -qx "$new"; then
+  echo "assay: $policy already lists $standard ($new)" >&2
+  exit 0
+fi
+
+if [ "$(echo "$listed" | grep -c .)" -ne 1 ]; then
+  echo "assay: $policy does not list exactly one standard, so which to replace is yours to say." >&2
+  echo "       $standard is $new" >&2
+  exit 1
+fi
+
+# The old digest is replaced as text, so the file keeps its layout.
+if [ "$(grep -o "$listed" "$policy" | wc -l)" -ne 1 ]; then
+  echo "assay: the digest $listed is written more than once in $policy; edit it by hand." >&2
+  echo "       $standard is $new" >&2
+  exit 1
+fi
+
+edited=$(mktemp)
+trap 'rm -f "$edited"' EXIT
+sed "s/$listed/$new/" "$policy" > "$edited"
+cat "$edited" > "$policy"
+
+echo "assay: $policy now lists $new" >&2
+echo "       in place of      $listed" >&2

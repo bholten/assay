@@ -8,20 +8,33 @@
 #                 a failing run is not reported), or HPC's summary
 #                 could not be read
 #
-# Percentages are HPC's own whole numbers. That rounding is deliberate:
-# selection compares axis values exactly, so the probe says how fine a
-# difference means anything.
+# Selection compares axis values exactly, so the probe says how fine
+# a difference means anything. Two things settle that here.
 #
-#   coverage SUBJECT OUT      (run from the package root)
+# The suite's random tests are run from a fixed seed. Left to chance
+# they exercise a few expressions more or fewer on each run, and the
+# same subject would measure differently twice: a figure that fine
+# would be noise, and would be read as a change for better or worse.
+#
+# Percentages are given to one decimal place, cut and not rounded, as
+# HPC cuts its whole numbers: "at least this much". HPC's whole
+# numbers call almost every change level. A finer figure than a tenth
+# would call a change of one expression in thousands a difference.
+#
+#   coverage SUBJECT OUT CACHE
+#
+# Run where SUBJECT is laid out. CACHE is a directory the probe may
+# keep between runs: the build goes there.
 set -u
 
-subject=$1 out=$2
-report() { .assay/report coverage "$subject" "$@" > "$out"; exit 0; }
+subject=$1 out=$2 build=$3
+kit=$(dirname "$0")/..
+report() { "$kit/report" coverage "$subject" "$@" > "$out"; exit 0; }
 
-build=.assay/cache/coverage
 find "$build" -name '*.tix' -delete 2>/dev/null
 
 cabal test --enable-coverage --builddir="$build" \
+    --test-options=--quickcheck-replay=1 \
   || report inconclusive "the test suite did not build or did not pass under coverage"
 
 tix=$(find "$build" -name '*.tix' | head -n 1)
@@ -41,12 +54,18 @@ echo "$summary"
 figure() {  # figure WORD FIELD   (FIELD: 1 percent, 2 used, 3 total)
   echo "$summary" | sed -nE "s|^ *([0-9]+)% $1 used \(([0-9]+)/([0-9]+)\)\$|\\$2|p"
 }
-ep=$(figure expressions 1);  eu=$(figure expressions 2);  et=$(figure expressions 3)
-ap=$(figure alternatives 1); au=$(figure alternatives 2); at=$(figure alternatives 3)
+eu=$(figure expressions 2);  et=$(figure expressions 3)
+au=$(figure alternatives 2); at=$(figure alternatives 3)
 
-for value in "$ep" "$eu" "$et" "$ap" "$au" "$at"; do
+for value in "$eu" "$et" "$au" "$at"; do
   [ -n "$value" ] || report inconclusive "hpc's summary was not in the form expected"
 done
+[ "$et" -gt 0 ] && [ "$at" -gt 0 ] \
+  || report inconclusive "the library has nothing to cover, so no share of it was exercised"
+
+# USED of TOTAL as a percentage to one decimal place, cut.
+percent() { printf '%d.%d' $(( $1 * 100 / $2 )) $(( $1 * 1000 / $2 % 10 )); }
+ep=$(percent "$eu" "$et"); ap=$(percent "$au" "$at")
 
 report satisfied "$ep% of expressions and $ap% of alternatives in the library were exercised" \
   expressions.percent="$ep" expressions.used="$eu" expressions.total="$et" \
