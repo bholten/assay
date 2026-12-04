@@ -1,0 +1,100 @@
+# Assesses a change with Assay, rules on it with the Warden, and puts
+# the page on the run's summary. The collector is .assay/Makefile;
+# this file only sets it up and says who it is.
+#
+# What is trusted, and what is not:
+#
+#   assay, warden   built from the base: the commit already accepted,
+#                   and never the change under assessment
+#   the policy      the base's copy, which the change cannot edit. A
+#                   change that edits the standard is therefore out of
+#                   scope under it, and that is for a person to read
+#   the collector   the change's own .assay/, and its own standard and
+#                   probes. The page notes when the change edits any
+#                   of them, or this file
+#   this file       on `pull_request`, GitHub runs the change's copy
+#
+# So nothing here is beyond the reach of a change that sets out to
+# mislead. The page is for a person to read, beside the diff. It is
+# not a gate, and this job does not fail on a ruling: it fails only
+# when no page could be made. A gate needs a collector the change
+# cannot edit, and a decision about what each ruling should stop.
+#
+# The subject is the head commit of the pull request, as it is on a
+# developer's machine, and not GitHub's merge commit: a dossier should
+# name a commit that will still be there to check it against. The
+# reference is where the change left the base branch.
+
+name: Assay
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: assay-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  SUBJECT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+  BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+
+jobs:
+  assess:
+    name: Assess the change
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out the change, with its history
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SUBJECT_SHA }}
+          fetch-depth: 0
+
+      - name: Set up GHC and cabal
+        id: haskell
+        uses: haskell-actions/setup@v2
+        with:
+          ghc-version: '9.6.7'
+          cabal-version: '3.16'
+
+      # Dependencies only. A cache saved on main can be read by every
+      # pull request; one saved by a pull request, only by that one.
+      - name: Keep built dependencies between runs
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.haskell.outputs.cabal-store }}
+          key: cabal-${{ runner.os }}-ghc-9.6.7-${{ hashFiles('assay.cabal') }}
+          restore-keys: cabal-${{ runner.os }}-ghc-9.6.7-
+
+      - name: Install assay and warden from the base, and take its policy
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/accepted" "$BASE_SHA"
+          cd "$RUNNER_TEMP/accepted"
+          test -f .assay/policy.json \
+            || { echo "::error::the base has no .assay/policy.json to rule under"; exit 1; }
+          cp .assay/policy.json "$RUNNER_TEMP/policy.json"
+          cabal install exe:assay exe:warden \
+            --installdir="$RUNNER_TEMP/bin" --install-method=copy --overwrite-policy=always
+
+      - name: Assess the change and rule on it
+        run: |
+          make -f .assay/Makefile markdown \
+            ASSAY="$RUNNER_TEMP/bin/assay" WARDEN="$RUNNER_TEMP/bin/warden" \
+            POLICY="$RUNNER_TEMP/policy.json" BASE="$BASE_SHA" \
+            COLLECTOR="github-actions:$GITHUB_REPOSITORY" > "$RUNNER_TEMP/page.md"
+          cat "$RUNNER_TEMP/page.md" >> "$GITHUB_STEP_SUMMARY"
+
+      # Reports, logs, receipts and dossiers: what the page was read from.
+      - name: Keep the evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: assay-runs
+          path: .assay/runs/
+          include-hidden-files: true
+          if-no-files-found: ignore
