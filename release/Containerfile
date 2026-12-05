@@ -1,0 +1,36 @@
+# The toolchain a release is built with: Alpine, so that the programs
+# link against musl and can be static, with the GHC and cabal the
+# project is developed against. Nothing of the project is in the
+# image; `release/build` is run in it with the source mounted.
+#
+#   docker build -t assay-release release      (or podman)
+#
+# Everything is named exactly: the base image by digest, ghcup by
+# checksum, GHC and cabal by version (ghcup checks what it downloads
+# against its own metadata). The Alpine packages are whatever that
+# release of Alpine serves on the day.
+
+FROM docker.io/library/alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+
+# What GHC needs to run, and the static libraries the programs link:
+# gmp (GHC's integers) and libstdc++ (the `text` package's UTF-8
+# validation is C++).
+RUN apk add --no-cache \
+      binutils curl g++ gcc gmp-dev gmp-static libffi-dev make \
+      musl-dev ncurses-dev perl tar xz zlib-dev
+
+ARG GHCUP_VERSION=0.2.7.0
+ARG GHCUP_SHA256=0b5ec529d12eb06cd258d9671668be41270cd26c5495f818b50f47bf4356f200
+RUN curl -fsSL -o /usr/local/bin/ghcup \
+      "https://downloads.haskell.org/~ghcup/$GHCUP_VERSION/x86_64-linux-ghcup-$GHCUP_VERSION" \
+ && echo "$GHCUP_SHA256  /usr/local/bin/ghcup" | sha256sum -c - \
+ && chmod +x /usr/local/bin/ghcup
+
+ENV GHCUP_INSTALL_BASE_PREFIX=/opt
+ENV PATH=/opt/.ghcup/bin:$PATH
+
+ARG GHC_VERSION=9.6.7
+ARG CABAL_VERSION=3.16.1.0
+RUN ghcup install ghc "$GHC_VERSION" --set \
+ && ghcup install cabal "$CABAL_VERSION" --set \
+ && ghcup gc --cache --tmpdirs

@@ -1,0 +1,128 @@
+# Builds `assay` and `warden` for a release, and on a tag publishes
+# them. The work is in release/: this file only runs it and says who
+# may do what.
+#
+#   a tag vX.Y.Z.W     build, check, attest, publish. The tag must be
+#                      the version in assay.cabal
+#   run by hand        build and check only. The archive is kept with
+#                      the run and nothing is published: this is the
+#                      way to try a change to the build
+#
+# What a release is: one archive, assay-<version>-x86_64-linux.tar.gz,
+# holding the two programs (statically linked) and the licence, and
+# SHA256SUMS. Not the collector, the jq files or the schemas.
+#
+# Two jobs, so that the one which compiles what Hackage serves holds
+# nothing it could publish with. Nothing is cached: every dependency
+# is fetched and compiled on each run, at the versions
+# cabal.project.freeze names.
+#
+# Somebody who uses a release should write the archive's SHA-256 in
+# their own workflow, and not read it from the release page. The
+# attestation says which run of this file, at which commit, built
+# those bytes:
+#
+#   gh attestation verify assay-<version>-x86_64-linux.tar.gz --repo <owner>/<repository>
+#
+# The release is made as a draft and published once its files are
+# attached, so that with immutable releases turned on (a setting of
+# the repository) neither the tag nor a file can be changed later.
+
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build and check the programs
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out the source
+        uses: actions/checkout@v4
+
+      - name: The tag must be the version in assay.cabal
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(sed -n 's/^version:[[:space:]]*//p' assay.cabal)
+          test "$GITHUB_REF_NAME" = "v$version" \
+            || { echo "::error::the tag is $GITHUB_REF_NAME, and assay.cabal says $version"; exit 1; }
+
+      - name: Build the toolchain image
+        run: docker build -t assay-release release
+
+      - name: Build the programs, statically, and run the tests
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          docker run --rm -v "$PWD":/src:ro -v "$RUNNER_TEMP/bin":/out \
+            assay-release /src/release/build /out
+
+      # On the runner, not in the image: part of the check is that
+      # the programs run somewhere they were not built.
+      - name: Check the programs and make the archive
+        run: release/package "$RUNNER_TEMP/bin" "$RUNNER_TEMP/release"
+
+      - name: Hand the archive on
+        uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+
+  publish:
+    name: Attest and publish
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Take the archive
+        uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: release
+
+      - name: The archive is the one that was checked
+        working-directory: release
+        run: sha256sum --check SHA256SUMS
+
+      # Attestations are open to public repositories on every plan,
+      # and to private ones only on Enterprise Cloud. A private
+      # repository elsewhere gets a release without one, and the run
+      # says so.
+      - name: Attest where the archive was built
+        if: ${{ !github.event.repository.private }}
+        uses: actions/attest@v4
+        with:
+          subject-checksums: release/SHA256SUMS
+
+      - name: Say that nothing was attested
+        if: ${{ github.event.repository.private }}
+        run: echo "::warning::this repository is private, so the release carries no attestation"
+
+      - name: Publish the release
+        working-directory: release
+        run: |
+          gh release create "$TAG" --verify-tag --draft \
+            --title "$TAG" --notes-file NOTES.md \
+            assay-*.tar.gz SHA256SUMS
+          gh release edit "$TAG" --draft=false
