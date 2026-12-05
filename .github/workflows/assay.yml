@@ -68,7 +68,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ steps.haskell.outputs.cabal-store }}
-          key: cabal-${{ runner.os }}-ghc-9.6.7-${{ hashFiles('assay.cabal') }}
+          key: cabal-${{ runner.os }}-ghc-9.6.7-${{ hashFiles('assay.cabal', 'cabal.project.freeze') }}
           restore-keys: cabal-${{ runner.os }}-ghc-9.6.7-
 
       - name: Install assay and warden from the base, and take its policy

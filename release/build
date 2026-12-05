@@ -1,0 +1,38 @@
+#!/bin/sh
+# Builds the two programs for a release: statically linked, from the
+# dependencies cabal.project.freeze names, with the test suite run on
+# the same build. Leaves `assay` and `warden`, stripped, in OUT.
+#
+#   build OUT
+#
+# Run it in the image release/Containerfile describes, with the
+# source mounted. It writes nothing beside the source, so the source
+# may be mounted read-only:
+#
+#   docker build -t assay-release release
+#   docker run --rm -v "$PWD":/src:ro -v "$PWD/out":/out \
+#     assay-release /src/release/build /out
+#
+# Nothing is kept from an earlier build: every dependency is fetched
+# from Hackage and compiled here. `release/package` then checks the
+# two programs and makes the archive, on any machine.
+set -eu
+
+out=$1
+cd "$(dirname "$0")/.."
+
+work=${WORK:-/tmp/assay-release}
+flags="--enable-tests --enable-executable-static --builddir=$work"
+
+cabal update "--builddir=$work"
+# shellcheck disable=SC2086
+cabal build all $flags
+# shellcheck disable=SC2086
+cabal test all $flags
+
+mkdir -p "$out"
+for program in assay warden; do
+  # shellcheck disable=SC2086
+  cp "$(cabal list-bin "exe:$program" $flags)" "$out/$program"
+  strip "$out/$program"
+done

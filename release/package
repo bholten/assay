@@ -1,0 +1,73 @@
+#!/bin/sh
+# Checks the two programs `release/build` left in BIN, and makes the
+# release's files from them in OUT:
+#
+#   assay-<version>-x86_64-linux.tar.gz    assay, warden, LICENSE
+#   SHA256SUMS                             that archive's checksum
+#   NOTES.md                               this version's entry in CHANGELOG.md
+#
+#   package BIN OUT
+#
+# The version is the one in assay.cabal. Run it on an ordinary
+# machine and not in the build's container, since part of the check
+# is that the programs run somewhere else. It refuses unless:
+#
+#   - each program is statically linked: it asks for no interpreter
+#     and no shared library;
+#   - each prints that version;
+#   - the two write the documents kept under
+#     fixtures/by-hand/expected/, byte for byte. This runs
+#     `regenerate` there, so on a refusal the working tree holds what
+#     the programs wrote: read the diff;
+#   - CHANGELOG.md has an entry for the version.
+set -eu
+
+bin=$(cd "$1" && pwd)
+mkdir -p "$2"
+out=$(cd "$2" && pwd)
+cd "$(dirname "$0")/.."
+
+refuse() { echo "package: $*" >&2; exit 1; }
+
+version=$(sed -n 's/^version:[[:space:]]*//p' assay.cabal)
+[ -n "$version" ] || refuse "no version in assay.cabal"
+[ "$(uname -m)" = x86_64 ] || refuse "this names the archive x86_64, on $(uname -m)"
+name=assay-$version-x86_64-linux
+
+for program in assay warden; do
+  [ -x "$bin/$program" ] || refuse "no $program in $bin"
+  if readelf --program-headers "$bin/$program" | grep -q INTERP ||
+     readelf --dynamic "$bin/$program" | grep -q NEEDED; then
+    refuse "$program is not statically linked"
+  fi
+  said=$("$bin/$program" version | head -n 1)
+  [ "$said" = "$program $version" ] ||
+    refuse "$program says '$said', and assay.cabal says $version"
+done
+
+kept=fixtures/by-hand/expected
+[ -z "$(git status --porcelain -- $kept)" ] ||
+  refuse "$kept has changes not committed; nothing to compare with"
+ASSAY=$bin/assay WARDEN=$bin/warden $kept/regenerate
+[ -z "$(git status --porcelain -- $kept)" ] ||
+  refuse "the programs do not write the documents kept in $kept"
+
+awk -v version="$version" '
+  /^## / { inside = ($2 == version); next }
+  inside { print }
+' CHANGELOG.md | sed -e '/./,$!d' > "$out/NOTES.md"
+[ -s "$out/NOTES.md" ] || refuse "CHANGELOG.md has no entry for $version"
+
+# The archive's bytes depend on the three files and the commit's
+# date, and not on who made it or when.
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+mkdir "$stage/$name"
+cp "$bin/assay" "$bin/warden" LICENSE "$stage/$name/"
+chmod 755 "$stage/$name" "$stage/$name/assay" "$stage/$name/warden"
+chmod 644 "$stage/$name/LICENSE"
+tar --create --directory "$stage" --sort=name --owner=0 --group=0 --numeric-owner \
+    --mtime="@$(git log -1 --format=%ct)" "$name" | gzip -n -9 > "$out/$name.tar.gz"
+(cd "$out" && sha256sum "$name.tar.gz" > SHA256SUMS)
+
+cat "$out/SHA256SUMS"
