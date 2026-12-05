@@ -1,0 +1,159 @@
+# The last step of an assessment, for any repository to call: it is
+# handed the runs the probes left, and puts the page on the run's
+# summary. It runs no probe and decides nothing, and it knows nothing
+# of the caller's collector but one command, which the caller writes.
+# What this file fixes is what that command is given to work with.
+#
+#   the programs   `assay` and `warden` from a release, checked
+#                  against a SHA-256 the caller writes down
+#   the policy     read from `base`, a commit the change cannot edit
+#   the runs       every artifact the probes' machines handed on,
+#                  laid together in one directory
+#
+# Then it runs the caller's `command` in the checked-out subject, and
+# what that prints is the page. The command finds what was fixed in
+# its environment, and nothing else is asked of it:
+#
+#   ASSAY, WARDEN   the two programs (they are also on the PATH)
+#   POLICY          the base's copy of the policy, as a file
+#   SUBJECT, BASE   as the caller gave them
+#   COLLECTOR       a name for who gathered: github-actions:<repository>
+#
+# So the collector may be a Makefile, a script, or three lines of
+# shell. It should run no probe: the reports are the ones in the runs
+# directory. This repository's is
+#
+#   make -f .assay/Makefile markdown GATHERED=yes
+#
+# and make reads the rest from the environment.
+#
+# A caller runs its probes first, each handing on its runs as an
+# artifact, and then:
+#
+#   assess:
+#     needs: [probe]
+#     if: ${{ !cancelled() }}
+#     uses: <owner>/<repository>/.github/workflows/assess.yml@<ref>
+#     with:
+#       subject: ${{ github.event.pull_request.head.sha || github.sha }}
+#       base: ${{ github.event.pull_request.base.sha || github.event.before }}
+#       version: 0.1.0.0
+#       sha256: <the SHA-256 of that release's archive>
+#       command: <what prints the page>
+#
+# It is not a gate. The job fails only when no page could be made,
+# never on a ruling, and it hands the ruling on to nothing.
+#
+# Why the page is not simply handed in: whoever made it would have
+# chosen the programs and the policy already, and those two choices
+# are what this file is for.
+#
+# Name this file by a commit or a tag, and the installer comes with
+# it: the step that fetches the programs is named below by commit,
+# and not by a branch that moves.
+
+name: Assess and rule
+
+on:
+  workflow_call:
+    inputs:
+      subject:
+        description: What is asked about. For a change, its head commit. It is what gets checked out.
+        required: true
+        type: string
+      base:
+        description: The commit already accepted. The policy is read from it.
+        required: true
+        type: string
+      version:
+        description: The release of assay and warden to use, without the tag's v (0.1.0.0).
+        required: true
+        type: string
+      sha256:
+        description: The SHA-256 of that release's archive, written down by the caller.
+        required: true
+        type: string
+      command:
+        description: What prints the page. Run by sh in the checked-out subject, with ASSAY, WARDEN, POLICY, SUBJECT, BASE and COLLECTOR in its environment.
+        required: true
+        type: string
+      policy:
+        description: The policy's path in the repository. It is read as it stands in `base`.
+        default: .assay/policy.json
+        type: string
+      runs:
+        description: The directory the probes' artifacts are laid in, and that is kept as the evidence.
+        default: .assay/runs
+        type: string
+      artifacts:
+        description: The artifacts the probes handed on, by name. Each holds what belongs in the runs directory.
+        default: assay-run-*
+        type: string
+      evidence:
+        description: The name of the artifact this keeps.
+        default: assay-runs
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  assess:
+    name: Assemble, assess and rule
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the subject, with its history
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.subject }}
+          fetch-depth: 0
+
+      # Named by commit: see the top of this file. Change it when
+      # .github/actions/setup changes.
+      - name: Take assay and warden from the release
+        id: tools
+        uses: bholten/assay/.github/actions/setup@319aea2ca4dbb935b5326c94e559f40e6753c6e5
+        with:
+          version: ${{ inputs.version }}
+          sha256: ${{ inputs.sha256 }}
+
+      - name: Take the base's policy
+        env:
+          BASE: ${{ inputs.base }}
+          POLICY_PATH: ${{ inputs.policy }}
+        run: |
+          git show "$BASE:$POLICY_PATH" > "$RUNNER_TEMP/policy.json" \
+            || { echo "::error::$BASE has no $POLICY_PATH to rule under"; exit 1; }
+
+      - name: Take every probe's run
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ${{ inputs.artifacts }}
+          path: ${{ inputs.runs }}
+          merge-multiple: true
+
+      - name: Ask the caller's command for the page
+        env:
+          COMMAND: ${{ inputs.command }}
+          ASSAY: ${{ steps.tools.outputs.directory }}/assay
+          WARDEN: ${{ steps.tools.outputs.directory }}/warden
+          POLICY: ${{ runner.temp }}/policy.json
+          SUBJECT: ${{ inputs.subject }}
+          BASE: ${{ inputs.base }}
+          COLLECTOR: github-actions:${{ github.repository }}
+        run: |
+          sh -c "$COMMAND" > "$RUNNER_TEMP/page.md"
+          test -s "$RUNNER_TEMP/page.md" \
+            || { echo "::error::the command printed no page"; exit 1; }
+          cat "$RUNNER_TEMP/page.md" >> "$GITHUB_STEP_SUMMARY"
+
+      # Reports, logs, receipts and dossiers: what the page was read from.
+      - name: Keep the evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.evidence }}
+          path: ${{ inputs.runs }}
+          include-hidden-files: true
+          if-no-files-found: ignore

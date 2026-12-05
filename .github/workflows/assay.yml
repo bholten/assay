@@ -9,16 +9,18 @@
 #   probe     one machine for each report owed: `make probe`. Each
 #             hands on its .assay/runs/
 #   assess    is handed all of those, and runs no probe (GATHERED):
-#             the receipt, the dossiers, the ruling and the page
+#             the receipt, the dossiers, the ruling and the page.
+#             It is assess.yml, which any repository can call, and
+#             this one is its first caller
 #
 # What is trusted, and what is not:
 #
-#   assay, warden   a release, named below by version and by the
-#                   SHA-256 of its archive, and never built from the
-#                   change under assessment. Nor from the base: a
-#                   change to either program, or to a format, is not
-#                   used here until it is released and the two lines
-#                   below are changed, which shows in a diff
+#   assay, warden   a release, named in the last job by version and
+#                   by the SHA-256 of its archive, and never built
+#                   from the change under assessment. Nor from the
+#                   base: a change to either program, or to a format,
+#                   is not used here until it is released and those
+#                   two lines are changed, which shows in a diff
 #   the policy      the base's copy, which the change cannot edit. A
 #                   change that edits the standard is therefore out of
 #                   scope under it, and that is for a person to read
@@ -30,8 +32,9 @@
 #                   machine's word that these are the files it was
 #                   handed, under the names they came with
 #   this file       on `pull_request`, GitHub runs the change's copy,
-#                   and the change's copy of .github/actions/setup,
-#                   so the pin below is the change's to edit too
+#                   and the change's copy of assess.yml, so the pin
+#                   is the change's to edit too. The step that fetches
+#                   the programs is not: assess.yml names it by commit
 #
 # So nothing here is beyond the reach of a change that sets out to
 # mislead. The page is for a person to read, beside the diff. It is
@@ -66,11 +69,6 @@ concurrency:
 env:
   SUBJECT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
   BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-  # The programs that assess and rule: a release, and the SHA-256 of
-  # its archive as SHA256SUMS on that release gave it. Change the two
-  # together.
-  ASSAY_VERSION: 0.1.0.0
-  ASSAY_SHA256: 0433cc9bda6a1be0ebbbce43e9f505902a529dd4db8040b8c6eadf59786a6903
 
 jobs:
   worklist:
@@ -148,58 +146,24 @@ jobs:
           include-hidden-files: true
           if-no-files-found: ignore
 
+  # A job that calls another workflow cannot read `env`, so the base
+  # is written out again here.
   assess:
     name: Assess the change and rule on it
     needs: [worklist, probe]
     # Whatever became of the probes: a report that did not arrive is
     # for the receipt to note and the page to show.
     if: ${{ !cancelled() && needs.worklist.result == 'success' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      ASKED_ABOUT: ${{ fromJSON(needs.worklist.outputs.worklist).subject }}
-    steps:
-      - name: Check out the change, with its history
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ env.SUBJECT_SHA }}
-          fetch-depth: 0
-
-      - name: Take assay and warden from the release
-        id: tools
-        uses: ./.github/actions/setup
-        with:
-          version: ${{ env.ASSAY_VERSION }}
-          sha256: ${{ env.ASSAY_SHA256 }}
-
-      - name: Take the base's policy
-        run: |
-          git show "$BASE_SHA:.assay/policy.json" > "$RUNNER_TEMP/policy.json" \
-            || { echo "::error::the base has no .assay/policy.json to rule under"; exit 1; }
-
-      - name: Take every probe's run
-        uses: actions/download-artifact@v4
-        with:
-          pattern: assay-run-*
-          path: .assay/runs
-          merge-multiple: true
-
-      - name: Assess the change and rule on it
-        env:
-          TOOLS: ${{ steps.tools.outputs.directory }}
-        run: |
-          make -f .assay/Makefile markdown GATHERED=yes SUBJECT="$ASKED_ABOUT" \
-            ASSAY="$TOOLS/assay" WARDEN="$TOOLS/warden" \
-            POLICY="$RUNNER_TEMP/policy.json" BASE="$BASE_SHA" \
-            COLLECTOR="github-actions:$GITHUB_REPOSITORY" > "$RUNNER_TEMP/page.md"
-          cat "$RUNNER_TEMP/page.md" >> "$GITHUB_STEP_SUMMARY"
-
-      # Reports, logs, receipts and dossiers: what the page was read from.
-      - name: Keep the evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: assay-runs
-          path: .assay/runs/
-          include-hidden-files: true
-          if-no-files-found: ignore
+    uses: ./.github/workflows/assess.yml
+    with:
+      subject: ${{ fromJSON(needs.worklist.outputs.worklist).subject }}
+      base: ${{ github.event.pull_request.base.sha || github.event.before }}
+      # The programs that assess and rule: a release, and the SHA-256
+      # of its archive as SHA256SUMS on that release gave it. Change
+      # the two together.
+      version: 0.1.0.0
+      sha256: 0433cc9bda6a1be0ebbbce43e9f505902a529dd4db8040b8c6eadf59786a6903
+      # All assess.yml knows of the collector. The programs, the
+      # policy, the subject, the base and the collector's name reach
+      # make through the environment.
+      command: make -f .assay/Makefile markdown GATHERED=yes
