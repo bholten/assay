@@ -3,7 +3,13 @@
 # may do what.
 #
 #   a tag vX.Y.Z.W     build, check, attest, publish. The tag must be
-#                      the version in assay.cabal
+#                      the version in assay.cabal. Push the tag and
+#                      nothing more (git tag, git push): this file
+#                      makes the release. A release drafted or
+#                      published on GitHub's own page makes the tag
+#                      too, and then there would be two, the files on
+#                      the one nobody sees. So a tag that has a
+#                      release already is refused
 #   run by hand        build and check only. The archive is kept with
 #                      the run and nothing is published: this is the
 #                      way to try a change to the build
@@ -57,6 +63,20 @@ jobs:
           version=$(sed -n 's/^version:[[:space:]]*//p' assay.cabal)
           test "$GITHUB_REF_NAME" = "v$version" \
             || { echo "::error::the tag is $GITHUB_REF_NAME, and assay.cabal says $version"; exit 1; }
+
+      # Asked here as well as before publishing, so that a release
+      # made by hand stops the run before the build and not after it.
+      # This job cannot see a draft; `publish` can.
+      - name: The tag must have no release yet
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            echo "::error::$GITHUB_REF_NAME has a release already. This workflow makes the release: delete that one, keeping the tag, and run this again"
+            exit 1
+          fi
 
       - name: Build the toolchain image
         run: docker build -t assay-release -f release/Containerfile release
@@ -119,9 +139,17 @@ jobs:
         if: ${{ github.event.repository.private }}
         run: echo "::warning::this repository is private, so the release carries no attestation"
 
+      # `gh release create --draft` does not mind a release that is
+      # there already: it makes a second, and the publishing below
+      # would then find the wrong one. So nothing is made unless there
+      # is none, draft or published.
       - name: Publish the release
         working-directory: release
         run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "::error::$TAG has a release already, perhaps a draft left by an earlier run. Delete it, keeping the tag, and run this job again"
+            exit 1
+          fi
           gh release create "$TAG" --verify-tag --draft \
             --title "$TAG" --notes-file NOTES.md \
             assay-*.tar.gz SHA256SUMS
