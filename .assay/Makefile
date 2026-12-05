@@ -129,9 +129,12 @@ $(error no subject, so nothing to assess)
 endif
 
 # The kit is the subject's own, unless this is a reference being
-# assessed on behalf of another subject, which passes its kit down.
+# assessed on behalf of another subject. Then it is that subject's,
+# said one of two ways: KIT names a kit already copied here, which is
+# how this Makefile passes it down to itself; KIT_OF names the
+# subject whose kit it is, for a machine that has no copy yet.
 ifeq ($(origin KIT),undefined)
-KIT := $(shell cd $(ROOT) && .assay/kit $(SUBJECT) $(KITS))
+KIT := $(shell cd $(ROOT) && .assay/kit $(or $(KIT_OF),$(SUBJECT)) $(KITS))
 endif
 ifeq ($(KIT),)
 $(error no kit, so nothing to assess $(SUBJECT) with)
@@ -268,8 +271,8 @@ retry:
 # contract: 0 when there is a report, whatever it claims, and not 0
 # when the probe could not write one.
 #
-# For a subject assessed on another's behalf, pass SUBJECT=<rev>
-# KIT=<kit>, as `plan` gives them.
+# For a subject assessed on another's behalf (one `plan` lists under
+# `against`), pass SUBJECT=<rev> and KIT_OF=<the subject asked about>.
 ifneq ($(filter probe,$(MAKECMDGOALS)),)
 ifneq ($(words $(PROBE)),1)
 $(error say which probe: probe PROBE=<id>. This kit has: $(PROBES))
@@ -292,9 +295,10 @@ probe: $(PROBE:%=$(RUN)/reports/%.json)
 #                  first; assessed with the same kit
 #   probes         the kit's probes
 #   owed           each subject and probe with no report yet: what
-#                  `probe SUBJECT=... KIT=... PROBE=...` has still to
-#                  be asked for. A probe that answered `inconclusive`
-#                  is not owed: asking again is `retry`, on purpose
+#                  `probe PROBE=... SUBJECT=... KIT_OF=<subject>` has
+#                  still to be asked for. A probe that answered
+#                  `inconclusive` is not owed: asking again is
+#                  `retry`, on purpose
 plan:
 	@for subject in $(SUBJECT) $(AGAINST); do \
 	  for probe in $(PROBES); do \

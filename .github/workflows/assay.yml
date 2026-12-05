@@ -1,6 +1,17 @@
 # Assesses a change with Assay, rules on it with the Warden, and puts
 # the page on the run's summary. The collector is .assay/Makefile;
-# this file only sets it up and says who it is.
+# this file only shares its work out between machines and says who it
+# is. It asks the Makefile what there is to do and decides nothing
+# itself.
+#
+#   plan      asks the Makefile what the assessment takes: which
+#             probes, on the change and on what it is compared with
+#   tools     builds assay and warden from the base, and takes its
+#             policy. Runs beside the probes
+#   probe     one machine for each report owed: `make probe`. Each
+#             hands on its .assay/runs/
+#   assess    is handed all of those, and runs no probe (GATHERED):
+#             the receipt, the dossiers, the ruling and the page
 #
 # What is trusted, and what is not:
 #
@@ -12,18 +23,27 @@
 #   the collector   the change's own .assay/, and its own standard and
 #                   probes. The page notes when the change edits any
 #                   of them, or this file
+#   the reports     written on other machines of this run, and handed
+#                   to the last as files. The receipt is the last
+#                   machine's word that these are the files it was
+#                   handed, under the names they came with
 #   this file       on `pull_request`, GitHub runs the change's copy
 #
 # So nothing here is beyond the reach of a change that sets out to
 # mislead. The page is for a person to read, beside the diff. It is
-# not a gate, and this job does not fail on a ruling: it fails only
-# when no page could be made. A gate needs a collector the change
-# cannot edit, and a decision about what each ruling should stop.
+# not a gate, and nothing here fails on a ruling or on what a probe
+# claims. A probe's machine fails when the probe could write no report
+# at all; the page is still made, and says the report is missing.
+# `assess` fails only when no page could be made. A gate needs a
+# collector the change cannot edit, and a decision about what each
+# ruling should stop.
 #
 # The subject is the head commit of the pull request, as it is on a
 # developer's machine, and not GitHub's merge commit: a dossier should
 # name a commit that will still be there to check it against. The
-# reference is where the change left the base branch.
+# reference is where the change left the base branch. It is asked the
+# same questions on every run, with the change's kit: nothing is kept
+# from one run to the next but built dependencies.
 
 name: Assay
 
@@ -44,8 +64,28 @@ env:
   BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
 
 jobs:
-  assess:
-    name: Assess the change
+  plan:
+    name: Say what the assessment takes
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      plan: ${{ steps.plan.outputs.plan }}
+    steps:
+      - name: Check out the change, with its history
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SUBJECT_SHA }}
+          fetch-depth: 0
+
+      - name: Ask the collector
+        id: plan
+        run: |
+          plan=$(make -f .assay/Makefile plan BASE="$BASE_SHA")
+          echo "$plan" | jq .
+          echo "plan=$plan" >> "$GITHUB_OUTPUT"
+
+  tools:
+    name: Build assay and warden from the base
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -77,15 +117,109 @@ jobs:
           cd "$RUNNER_TEMP/accepted"
           test -f .assay/policy.json \
             || { echo "::error::the base has no .assay/policy.json to rule under"; exit 1; }
-          cp .assay/policy.json "$RUNNER_TEMP/policy.json"
+          mkdir -p "$RUNNER_TEMP/tools"
+          cp .assay/policy.json "$RUNNER_TEMP/tools/policy.json"
           cabal install exe:assay exe:warden \
-            --installdir="$RUNNER_TEMP/bin" --install-method=copy --overwrite-policy=always
+            --installdir="$RUNNER_TEMP/tools" --install-method=copy --overwrite-policy=always
+
+      - name: Hand the programs and the policy on
+        uses: actions/upload-artifact@v4
+        with:
+          name: assay-tools
+          path: ${{ runner.temp }}/tools/
+          if-no-files-found: error
+
+  # One machine for each report owed. The legs are the Makefile's
+  # list and not this file's: a probe added to .assay/probes/ gets a
+  # machine without a line changing here.
+  probe:
+    name: ${{ matrix.leg.probe }} on ${{ matrix.leg.subject == fromJSON(needs.plan.outputs.plan).subject && 'the change' || 'its reference' }}
+    needs: plan
+    if: ${{ fromJSON(needs.plan.outputs.plan).owed[0] != null }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: ${{ fromJSON(needs.plan.outputs.plan).owed }}
+    env:
+      LEG_PROBE: ${{ matrix.leg.probe }}
+      LEG_SUBJECT: ${{ matrix.leg.subject }}
+      ASKED_ABOUT: ${{ fromJSON(needs.plan.outputs.plan).subject }}
+    steps:
+      - name: Check out the change, with its history
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SUBJECT_SHA }}
+          fetch-depth: 0
+
+      # What this repository's probes need. The collector does not
+      # know which probe needs what, so every leg gets it.
+      - name: Set up GHC and cabal
+        id: haskell
+        uses: haskell-actions/setup@v2
+        with:
+          ghc-version: '9.6.7'
+          cabal-version: '3.16'
+
+      - name: Keep built dependencies between runs
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.haskell.outputs.cabal-store }}
+          key: cabal-${{ runner.os }}-ghc-9.6.7-${{ hashFiles('assay.cabal', 'cabal.project.freeze') }}
+          restore-keys: cabal-${{ runner.os }}-ghc-9.6.7-
+
+      - name: Run the probe
+        run: |
+          make -f .assay/Makefile probe \
+            PROBE="$LEG_PROBE" SUBJECT="$LEG_SUBJECT" KIT_OF="$ASKED_ABOUT"
+
+      # The report, and the probe's log whether it reported or not.
+      - name: Hand the run on
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: assay-run-${{ strategy.job-index }}-${{ matrix.leg.probe }}
+          path: .assay/runs/
+          include-hidden-files: true
+          if-no-files-found: ignore
+
+  assess:
+    name: Assess the change and rule on it
+    needs: [plan, tools, probe]
+    # Whatever became of the probes: a report that did not arrive is
+    # for the receipt to note and the page to show.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tools.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ASKED_ABOUT: ${{ fromJSON(needs.plan.outputs.plan).subject }}
+    steps:
+      - name: Check out the change, with its history
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SUBJECT_SHA }}
+          fetch-depth: 0
+
+      - name: Take the programs and the policy
+        uses: actions/download-artifact@v4
+        with:
+          name: assay-tools
+          path: ${{ runner.temp }}/tools
+
+      - name: Take every probe's run
+        uses: actions/download-artifact@v4
+        with:
+          pattern: assay-run-*
+          path: .assay/runs
+          merge-multiple: true
 
       - name: Assess the change and rule on it
         run: |
-          make -f .assay/Makefile markdown \
-            ASSAY="$RUNNER_TEMP/bin/assay" WARDEN="$RUNNER_TEMP/bin/warden" \
-            POLICY="$RUNNER_TEMP/policy.json" BASE="$BASE_SHA" \
+          chmod +x "$RUNNER_TEMP/tools/assay" "$RUNNER_TEMP/tools/warden"
+          make -f .assay/Makefile markdown GATHERED=yes SUBJECT="$ASKED_ABOUT" \
+            ASSAY="$RUNNER_TEMP/tools/assay" WARDEN="$RUNNER_TEMP/tools/warden" \
+            POLICY="$RUNNER_TEMP/tools/policy.json" BASE="$BASE_SHA" \
             COLLECTOR="github-actions:$GITHUB_REPOSITORY" > "$RUNNER_TEMP/page.md"
           cat "$RUNNER_TEMP/page.md" >> "$GITHUB_STEP_SUMMARY"
 
