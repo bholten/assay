@@ -15,12 +15,20 @@
 #   make -f .assay/Makefile retry PROBE=<id>
 #                                       ask a probe again that said
 #                                       nothing about the subject
+#   make -f .assay/Makefile probe PROBE=<id>
+#                                       run that one probe and nothing
+#                                       else, and print its report
+#   make -f .assay/Makefile plan        say what an assessment would
+#                                       take, and run nothing (see below)
 #   make -f .assay/Makefile pin         make policy.json list standard.json
 #                                       as it now stands (see `pin`)
 #   make -f .assay/Makefile clean       forget every run, kit and build
 #
 #   SUBJECT=<revision>      assess that commit instead; it need not be
 #                           checked out
+#   GATHERED=yes            run no probe: the reports are the ones
+#                           already in .assay/runs/, and a probe with
+#                           none there is left without
 #   AGAINST=<revision>...   compare with these; the first is the
 #                           reference. AGAINST= compares with nothing.
 #                           Left out, the reference is where the
@@ -58,6 +66,19 @@
 #
 # Whoever runs this is the collector. The receipt says the reports
 # came from the probe scripts on that party's word alone.
+#
+# The probes need not run in one place, or one after another. `probe`
+# runs one; `plan` lists them all, for the subject and for what it is
+# compared with. So several machines can each take a probe, and a
+# last one, handed their .assay/runs/, finds the reports there and
+# only has the receipt to write and Assay to ask. Neither goal needs
+# `assay` or `warden` where it runs.
+#
+# That last one should say GATHERED=yes. Without it a probe that left
+# no report is run again here, which is right on one machine and
+# wrong on the one that only gathers: there, a report that did not
+# arrive is a fact for the receipt to note. It holds for every
+# subject in the comparison.
 
 ASSAY     ?= assay
 WARDEN    ?= warden
@@ -77,7 +98,7 @@ ifeq ($(strip $(BENCH)),)
 $(error BENCH is empty; it must name a directory outside this repository)
 endif
 
-.PHONY: dossier selection explain decision brief markdown retry pin clean FORCE
+.PHONY: dossier selection explain decision brief markdown retry probe plan pin clean FORCE
 dossier:
 
 # Both files are this working tree's: pinning is an edit to the
@@ -94,8 +115,11 @@ clean:
 
 ifeq ($(filter clean pin,$(MAKECMDGOALS)),)
 
+# Running a probe and listing them ask nothing of Assay.
+ifneq ($(filter-out probe plan,$(or $(MAKECMDGOALS),dossier)),)
 ifeq ($(shell command -v $(ASSAY)),)
 $(error cannot find '$(ASSAY)'; install one you trust, or pass ASSAY=/path/to/assay)
+endif
 endif
 
 # The subject: the working tree, or the revision asked for.
@@ -118,8 +142,22 @@ PROBES   := $(notdir $(wildcard $(KITS)/$(KIT)/probes/*))
 RUN      := $(RUNS)/$(SUBJECT)/$(KIT)
 REPORTS  := $(PROBES:%=$(RUN)/reports/%.json)
 
-# What the subject is set beside. Only the goals that compare ask.
-ifneq ($(filter selection explain decision brief markdown,$(MAKECMDGOALS)),)
+# Gathered already: the receipt waits on the reports that are there,
+# and so on no probe. It is written again every time, since what was
+# gathered may be more than last time, or less.
+ifneq ($(GATHERED),)
+ifneq ($(filter probe retry,$(MAKECMDGOALS)),)
+$(error GATHERED says no probe is to be run, and $(filter probe retry,$(MAKECMDGOALS)) runs one)
+endif
+REPORTS := $(filter $(REPORTS),$(wildcard $(RUN)/reports/*.json))
+NO_REPORT := no report of it was gathered
+else
+NO_REPORT := the probe wrote no report (logs/$$probe.log)
+endif
+
+# What the subject is set beside. Only the goals that compare ask,
+# and `plan`, which lists what comparing would take.
+ifneq ($(filter selection explain decision brief markdown plan,$(MAKECMDGOALS)),)
 ifeq ($(origin AGAINST),undefined)
 AGAINST := $(shell cd $(ROOT) && .assay/reference $(SUBJECT) $(BASE))
 else
@@ -224,16 +262,57 @@ retry:
 	esac
 	@$(MAKE) --silent --no-print-directory -f $(HERE)/Makefile SUBJECT=$(SUBJECT) KIT=$(KIT) dossier
 
+# One probe, and nothing after it: no receipt, no dossier. The report
+# is printed as the probe wrote it. A probe that has answered is not
+# run again, as everywhere here. The status follows the probe's own
+# contract: 0 when there is a report, whatever it claims, and not 0
+# when the probe could not write one.
+#
+# For a subject assessed on another's behalf, pass SUBJECT=<rev>
+# KIT=<kit>, as `plan` gives them.
+ifneq ($(filter probe,$(MAKECMDGOALS)),)
+ifneq ($(words $(PROBE)),1)
+$(error say which probe: probe PROBE=<id>. This kit has: $(PROBES))
+endif
+ifeq ($(filter $(PROBE),$(PROBES)),)
+$(error this kit has no probe '$(PROBE)'. It has: $(PROBES))
+endif
+endif
+
+probe: $(PROBE:%=$(RUN)/reports/%.json)
+	@test -f $(RUN)/reports/$(PROBE).json \
+	  || { echo "assay: $(PROBE) wrote no report about $(SUBJECT) (see $(RUN)/logs/$(PROBE).log)" >&2; exit 1; }
+	@cat $(RUN)/reports/$(PROBE).json
+
+# What an assessment of the subject would take, as one line of JSON,
+# for whatever shares the work out (a CI matrix, say). Nothing is run.
+#
+#   subject, kit   as every goal here would name them
+#   against        what the subject is compared with, the reference
+#                  first; assessed with the same kit
+#   probes         the kit's probes
+#   owed           each subject and probe with no report yet: what
+#                  `probe SUBJECT=... KIT=... PROBE=...` has still to
+#                  be asked for. A probe that answered `inconclusive`
+#                  is not owed: asking again is `retry`, on purpose
+plan:
+	@for subject in $(SUBJECT) $(AGAINST); do \
+	  for probe in $(PROBES); do \
+	    [ -f $(RUNS)/$$subject/$(KIT)/reports/$$probe.json ] || echo "$$subject $$probe"; \
+	  done; \
+	done | jq -c -R -n -f $(HERE)/plan.jq --arg subject '$(SUBJECT)' --arg kit '$(KIT)' \
+	    --arg against '$(strip $(AGAINST))' --arg probes '$(strip $(PROBES))'
+
 # The receipt binds each report, by the digest of its bytes, to the
 # probe it is for.
-$(RUN)/receipt.json: $(REPORTS)
+$(RUN)/receipt.json: $(REPORTS) $(if $(GATHERED),FORCE)
 	@set --; \
 	for probe in $(PROBES); do \
 	  report=$(RUN)/reports/$$probe.json; \
 	  if [ -f "$$report" ]; then \
 	    set -- "$$@" --from "script:$$probe" "$$probe=$$report"; \
 	  else \
-	    set -- "$$@" --note "$$probe=the probe wrote no report (logs/$$probe.log)"; \
+	    set -- "$$@" --note "$$probe=$(NO_REPORT)"; \
 	  fi; \
 	done; \
 	$(ASSAY) receipt create --collector "$(COLLECTOR)" --subject "$(SUBJECT)" \
