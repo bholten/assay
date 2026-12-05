@@ -18,7 +18,7 @@
 #   make -f .assay/Makefile probe PROBE=<id>
 #                                       run that one probe and nothing
 #                                       else, and print its report
-#   make -f .assay/Makefile plan        say what an assessment would
+#   make -f .assay/Makefile worklist    say what an assessment would
 #                                       take, and run nothing (see below)
 #   make -f .assay/Makefile pin         make policy.json list standard.json
 #                                       as it now stands (see `pin`)
@@ -68,7 +68,7 @@
 # came from the probe scripts on that party's word alone.
 #
 # The probes need not run in one place, or one after another. `probe`
-# runs one; `plan` lists them all, for the subject and for what it is
+# runs one; `worklist` lists them all, for the subject and for what it is
 # compared with. So several machines can each take a probe, and a
 # last one, handed their .assay/runs/, finds the reports there and
 # only has the receipt to write and Assay to ask. Neither goal needs
@@ -98,7 +98,7 @@ ifeq ($(strip $(BENCH)),)
 $(error BENCH is empty; it must name a directory outside this repository)
 endif
 
-.PHONY: dossier selection explain decision brief markdown retry probe plan pin clean FORCE
+.PHONY: dossier selection explain decision brief markdown retry probe worklist pin clean FORCE
 dossier:
 
 # Both files are this working tree's: pinning is an edit to the
@@ -116,7 +116,7 @@ clean:
 ifeq ($(filter clean pin,$(MAKECMDGOALS)),)
 
 # Running a probe and listing them ask nothing of Assay.
-ifneq ($(filter-out probe plan,$(or $(MAKECMDGOALS),dossier)),)
+ifneq ($(filter-out probe worklist,$(or $(MAKECMDGOALS),dossier)),)
 ifeq ($(shell command -v $(ASSAY)),)
 $(error cannot find '$(ASSAY)'; install one you trust, or pass ASSAY=/path/to/assay)
 endif
@@ -159,8 +159,8 @@ NO_REPORT := the probe wrote no report (logs/$$probe.log)
 endif
 
 # What the subject is set beside. Only the goals that compare ask,
-# and `plan`, which lists what comparing would take.
-ifneq ($(filter selection explain decision brief markdown plan,$(MAKECMDGOALS)),)
+# and `worklist`, which lists what comparing would take.
+ifneq ($(filter selection explain decision brief markdown worklist,$(MAKECMDGOALS)),)
 ifeq ($(origin AGAINST),undefined)
 AGAINST := $(shell cd $(ROOT) && .assay/reference $(SUBJECT) $(BASE))
 else
@@ -271,7 +271,7 @@ retry:
 # contract: 0 when there is a report, whatever it claims, and not 0
 # when the probe could not write one.
 #
-# For a subject assessed on another's behalf (one `plan` lists under
+# For a subject assessed on another's behalf (one `worklist` lists under
 # `against`), pass SUBJECT=<rev> and KIT_OF=<the subject asked about>.
 ifneq ($(filter probe,$(MAKECMDGOALS)),)
 ifneq ($(words $(PROBE)),1)
@@ -299,12 +299,12 @@ probe: $(PROBE:%=$(RUN)/reports/%.json)
 #                  still to be asked for. A probe that answered
 #                  `inconclusive` is not owed: asking again is
 #                  `retry`, on purpose
-plan:
+worklist:
 	@for subject in $(SUBJECT) $(AGAINST); do \
 	  for probe in $(PROBES); do \
 	    [ -f $(RUNS)/$$subject/$(KIT)/reports/$$probe.json ] || echo "$$subject $$probe"; \
 	  done; \
-	done | jq -c -R -n -f $(HERE)/plan.jq --arg subject '$(SUBJECT)' --arg kit '$(KIT)' \
+	done | jq -c -R -n -f $(HERE)/worklist.jq --arg subject '$(SUBJECT)' --arg kit '$(KIT)' \
 	    --arg against '$(strip $(AGAINST))' --arg probes '$(strip $(PROBES))'
 
 # The receipt binds each report, by the digest of its bytes, to the

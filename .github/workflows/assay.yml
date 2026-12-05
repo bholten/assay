@@ -4,7 +4,7 @@
 # is. It asks the Makefile what there is to do and decides nothing
 # itself.
 #
-#   plan      asks the Makefile what the assessment takes: which
+#   worklist  asks the Makefile what the assessment takes: which
 #             probes, on the change and on what it is compared with
 #   probe     one machine for each report owed: `make probe`. Each
 #             hands on its .assay/runs/
@@ -73,12 +73,12 @@ env:
   ASSAY_SHA256: 0433cc9bda6a1be0ebbbce43e9f505902a529dd4db8040b8c6eadf59786a6903
 
 jobs:
-  plan:
+  worklist:
     name: Say what the assessment takes
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
-      plan: ${{ steps.plan.outputs.plan }}
+      worklist: ${{ steps.worklist.outputs.worklist }}
     steps:
       - name: Check out the change, with its history
         uses: actions/checkout@v4
@@ -87,29 +87,29 @@ jobs:
           fetch-depth: 0
 
       - name: Ask the collector
-        id: plan
+        id: worklist
         run: |
-          plan=$(make -f .assay/Makefile plan BASE="$BASE_SHA")
-          echo "$plan" | jq .
-          echo "plan=$plan" >> "$GITHUB_OUTPUT"
+          worklist=$(make -f .assay/Makefile worklist BASE="$BASE_SHA")
+          echo "$worklist" | jq .
+          echo "worklist=$worklist" >> "$GITHUB_OUTPUT"
 
   # One machine for each report owed. The legs are the Makefile's
   # list and not this file's: a probe added to .assay/probes/ gets a
   # machine without a line changing here.
   probe:
-    name: ${{ matrix.leg.probe }} on ${{ matrix.leg.subject == fromJSON(needs.plan.outputs.plan).subject && 'the change' || 'its reference' }}
-    needs: plan
-    if: ${{ fromJSON(needs.plan.outputs.plan).owed[0] != null }}
+    name: ${{ matrix.leg.probe }} on ${{ matrix.leg.subject == fromJSON(needs.worklist.outputs.worklist).subject && 'the change' || 'its reference' }}
+    needs: worklist
+    if: ${{ fromJSON(needs.worklist.outputs.worklist).owed[0] != null }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        leg: ${{ fromJSON(needs.plan.outputs.plan).owed }}
+        leg: ${{ fromJSON(needs.worklist.outputs.worklist).owed }}
     env:
       LEG_PROBE: ${{ matrix.leg.probe }}
       LEG_SUBJECT: ${{ matrix.leg.subject }}
-      ASKED_ABOUT: ${{ fromJSON(needs.plan.outputs.plan).subject }}
+      ASKED_ABOUT: ${{ fromJSON(needs.worklist.outputs.worklist).subject }}
     steps:
       - name: Check out the change, with its history
         uses: actions/checkout@v4
@@ -150,14 +150,14 @@ jobs:
 
   assess:
     name: Assess the change and rule on it
-    needs: [plan, probe]
+    needs: [worklist, probe]
     # Whatever became of the probes: a report that did not arrive is
     # for the receipt to note and the page to show.
-    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    if: ${{ !cancelled() && needs.worklist.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      ASKED_ABOUT: ${{ fromJSON(needs.plan.outputs.plan).subject }}
+      ASKED_ABOUT: ${{ fromJSON(needs.worklist.outputs.worklist).subject }}
     steps:
       - name: Check out the change, with its history
         uses: actions/checkout@v4
