@@ -9,7 +9,7 @@
 # source mounted. It writes nothing beside the source, so the source
 # may be mounted read-only:
 #
-#   docker build -t assay-release release
+#   docker build -t assay-release -f release/Containerfile release
 #   docker run --rm -v "$PWD":/src:ro -v "$PWD/out":/out \
 #     assay-release /src/release/build /out
 #

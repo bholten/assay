@@ -59,7 +59,7 @@ jobs:
             || { echo "::error::the tag is $GITHUB_REF_NAME, and assay.cabal says $version"; exit 1; }
 
       - name: Build the toolchain image
-        run: docker build -t assay-release release
+        run: docker build -t assay-release -f release/Containerfile release
 
       - name: Build the programs, statically, and run the tests
         run: |

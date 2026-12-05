@@ -3,7 +3,7 @@
 # project is developed against. Nothing of the project is in the
 # image; `release/build` is run in it with the source mounted.
 #
-#   docker build -t assay-release release      (or podman)
+#   docker build -t assay-release -f release/Containerfile release      (or podman)
 #
 # Everything is named exactly: the base image by digest, ghcup by
 # checksum, GHC and cabal by version (ghcup checks what it downloads
