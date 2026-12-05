@@ -6,8 +6,6 @@
 #
 #   plan      asks the Makefile what the assessment takes: which
 #             probes, on the change and on what it is compared with
-#   tools     builds assay and warden from the base, and takes its
-#             policy. Runs beside the probes
 #   probe     one machine for each report owed: `make probe`. Each
 #             hands on its .assay/runs/
 #   assess    is handed all of those, and runs no probe (GATHERED):
@@ -15,8 +13,12 @@
 #
 # What is trusted, and what is not:
 #
-#   assay, warden   built from the base: the commit already accepted,
-#                   and never the change under assessment
+#   assay, warden   a release, named below by version and by the
+#                   SHA-256 of its archive, and never built from the
+#                   change under assessment. Nor from the base: a
+#                   change to either program, or to a format, is not
+#                   used here until it is released and the two lines
+#                   below are changed, which shows in a diff
 #   the policy      the base's copy, which the change cannot edit. A
 #                   change that edits the standard is therefore out of
 #                   scope under it, and that is for a person to read
@@ -27,7 +29,9 @@
 #                   to the last as files. The receipt is the last
 #                   machine's word that these are the files it was
 #                   handed, under the names they came with
-#   this file       on `pull_request`, GitHub runs the change's copy
+#   this file       on `pull_request`, GitHub runs the change's copy,
+#                   and the change's copy of .github/actions/setup,
+#                   so the pin below is the change's to edit too
 #
 # So nothing here is beyond the reach of a change that sets out to
 # mislead. The page is for a person to read, beside the diff. It is
@@ -62,6 +66,11 @@ concurrency:
 env:
   SUBJECT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
   BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+  # The programs that assess and rule: a release, and the SHA-256 of
+  # its archive as SHA256SUMS on that release gave it. Change the two
+  # together.
+  ASSAY_VERSION: 0.1.0.0
+  ASSAY_SHA256: 0433cc9bda6a1be0ebbbce43e9f505902a529dd4db8040b8c6eadf59786a6903
 
 jobs:
   plan:
@@ -83,51 +92,6 @@ jobs:
           plan=$(make -f .assay/Makefile plan BASE="$BASE_SHA")
           echo "$plan" | jq .
           echo "plan=$plan" >> "$GITHUB_OUTPUT"
-
-  tools:
-    name: Build assay and warden from the base
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - name: Check out the change, with its history
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ env.SUBJECT_SHA }}
-          fetch-depth: 0
-
-      - name: Set up GHC and cabal
-        id: haskell
-        uses: haskell-actions/setup@v2
-        with:
-          ghc-version: '9.6.7'
-          cabal-version: '3.16'
-
-      # Dependencies only. A cache saved on main can be read by every
-      # pull request; one saved by a pull request, only by that one.
-      - name: Keep built dependencies between runs
-        uses: actions/cache@v4
-        with:
-          path: ${{ steps.haskell.outputs.cabal-store }}
-          key: cabal-${{ runner.os }}-ghc-9.6.7-${{ hashFiles('assay.cabal', 'cabal.project.freeze') }}
-          restore-keys: cabal-${{ runner.os }}-ghc-9.6.7-
-
-      - name: Install assay and warden from the base, and take its policy
-        run: |
-          git worktree add --detach "$RUNNER_TEMP/accepted" "$BASE_SHA"
-          cd "$RUNNER_TEMP/accepted"
-          test -f .assay/policy.json \
-            || { echo "::error::the base has no .assay/policy.json to rule under"; exit 1; }
-          mkdir -p "$RUNNER_TEMP/tools"
-          cp .assay/policy.json "$RUNNER_TEMP/tools/policy.json"
-          cabal install exe:assay exe:warden \
-            --installdir="$RUNNER_TEMP/tools" --install-method=copy --overwrite-policy=always
-
-      - name: Hand the programs and the policy on
-        uses: actions/upload-artifact@v4
-        with:
-          name: assay-tools
-          path: ${{ runner.temp }}/tools/
-          if-no-files-found: error
 
   # One machine for each report owed. The legs are the Makefile's
   # list and not this file's: a probe added to .assay/probes/ gets a
@@ -186,10 +150,10 @@ jobs:
 
   assess:
     name: Assess the change and rule on it
-    needs: [plan, tools, probe]
+    needs: [plan, probe]
     # Whatever became of the probes: a report that did not arrive is
     # for the receipt to note and the page to show.
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tools.result == 'success' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -201,11 +165,17 @@ jobs:
           ref: ${{ env.SUBJECT_SHA }}
           fetch-depth: 0
 
-      - name: Take the programs and the policy
-        uses: actions/download-artifact@v4
+      - name: Take assay and warden from the release
+        id: tools
+        uses: ./.github/actions/setup
         with:
-          name: assay-tools
-          path: ${{ runner.temp }}/tools
+          version: ${{ env.ASSAY_VERSION }}
+          sha256: ${{ env.ASSAY_SHA256 }}
+
+      - name: Take the base's policy
+        run: |
+          git show "$BASE_SHA:.assay/policy.json" > "$RUNNER_TEMP/policy.json" \
+            || { echo "::error::the base has no .assay/policy.json to rule under"; exit 1; }
 
       - name: Take every probe's run
         uses: actions/download-artifact@v4
@@ -215,11 +185,12 @@ jobs:
           merge-multiple: true
 
       - name: Assess the change and rule on it
+        env:
+          TOOLS: ${{ steps.tools.outputs.directory }}
         run: |
-          chmod +x "$RUNNER_TEMP/tools/assay" "$RUNNER_TEMP/tools/warden"
           make -f .assay/Makefile markdown GATHERED=yes SUBJECT="$ASKED_ABOUT" \
-            ASSAY="$RUNNER_TEMP/tools/assay" WARDEN="$RUNNER_TEMP/tools/warden" \
-            POLICY="$RUNNER_TEMP/tools/policy.json" BASE="$BASE_SHA" \
+            ASSAY="$TOOLS/assay" WARDEN="$TOOLS/warden" \
+            POLICY="$RUNNER_TEMP/policy.json" BASE="$BASE_SHA" \
             COLLECTOR="github-actions:$GITHUB_REPOSITORY" > "$RUNNER_TEMP/page.md"
           cat "$RUNNER_TEMP/page.md" >> "$GITHUB_STEP_SUMMARY"
 

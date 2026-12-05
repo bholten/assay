@@ -1,0 +1,47 @@
+#!/bin/sh
+# Checks a release archive against a SHA-256 its user wrote down, and
+# only then unpacks `assay` and `warden` from it into DIR.
+#
+#   install ARCHIVE SHA256 DIR
+#
+# ARCHIVE is assay-<version>-x86_64-linux.tar.gz, already fetched.
+# SHA256 is what makes the two programs ones to trust: it should have
+# been written by whoever uses them, beside the version, and never
+# read from where the archive came from. Nothing is unpacked from an
+# archive that does not match, and no part of this defaults.
+#
+# Prints what each program says of itself. Exits 0 when DIR holds the
+# two programs, and 1 when it refused.
+set -eu
+
+archive=$1 expected=$2 dir=$3
+
+refuse() { echo "setup: $*" >&2; exit 1; }
+
+[ "$(uname -s)-$(uname -m)" = Linux-x86_64 ] ||
+  refuse "the release is for x86-64 Linux, and this is $(uname -s) $(uname -m)"
+[ -f "$archive" ] || refuse "no archive at $archive"
+echo "$expected" | grep -Eqx '[0-9a-f]{64}' ||
+  refuse "the SHA-256 to check against must be 64 hexadecimal digits, in lower case"
+
+actual=$(sha256sum < "$archive" | cut -d' ' -f1)
+[ "$actual" = "$expected" ] || {
+  echo "setup: $(basename "$archive") is not the archive that was pinned" >&2
+  echo "setup:   expected $expected" >&2
+  echo "setup:   found    $actual" >&2
+  exit 1
+}
+
+name=$(basename "$archive" .tar.gz)
+unpacked=$(mktemp -d)
+trap 'rm -rf "$unpacked"' EXIT
+tar -xzf "$archive" -C "$unpacked"
+mkdir -p "$dir"
+for program in assay warden; do
+  [ -f "$unpacked/$name/$program" ] || refuse "the archive holds no $name/$program"
+  cp "$unpacked/$name/$program" "$dir/$program"
+  chmod 755 "$dir/$program"
+done
+
+"$dir/assay" version
+"$dir/warden" version

@@ -1,0 +1,72 @@
+# Puts `assay` and `warden` from a release on the PATH.
+#
+#   - uses: <owner>/<repository>/.github/actions/setup@<ref>
+#     with:
+#       version: 0.1.0.0
+#       sha256: <the SHA-256 of assay-0.1.0.0-x86_64-linux.tar.gz>
+#
+# The programs are trusted because of `sha256`, and nothing else. It
+# is required and has no default: write it in your own workflow,
+# beside the version, and do not read it from the release page on
+# each run. Where the bytes are fetched from then matters little,
+# since an archive that does not match is refused before anything is
+# unpacked (see `install`).
+#
+# The time to ask where an archive was built is when the checksum is
+# first written down, not on every run. For a release that carries an
+# attestation:
+#
+#   gh attestation verify assay-<version>-x86_64-linux.tar.gz --repo <owner>/<repository>
+#
+# x86-64 Linux only, which is what a release holds. It needs `gh`, as
+# GitHub's own runners have. A release in a private repository needs
+# a `token` that can read it.
+
+name: Set up Assay and the Warden
+description: Puts assay and warden from a release on the PATH, after checking the archive against a SHA-256 the caller wrote down.
+
+inputs:
+  version:
+    description: The release's version, as in assay.cabal and without the tag's v (0.1.0.0).
+    required: true
+  sha256:
+    description: The SHA-256 of that release's archive, written down by the caller.
+    required: true
+  repository:
+    description: Where the release is. Not a matter of trust, the checksum is.
+    default: bholten/assay
+  token:
+    description: A token that can read the release.
+    default: ${{ github.token }}
+
+outputs:
+  directory:
+    description: The directory that holds the two programs. It is also put on the PATH.
+    value: ${{ steps.install.outputs.directory }}
+
+runs:
+  using: composite
+  steps:
+    - name: Fetch the archive
+      shell: sh
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        VERSION: ${{ inputs.version }}
+        REPOSITORY: ${{ inputs.repository }}
+      run: |
+        gh release download "v$VERSION" --repo "$REPOSITORY" \
+          --pattern "assay-$VERSION-x86_64-linux.tar.gz" \
+          --dir "$RUNNER_TEMP/assay-archive" --clobber
+
+    - name: Check it against the checksum, and unpack
+      id: install
+      shell: sh
+      env:
+        VERSION: ${{ inputs.version }}
+        SHA256: ${{ inputs.sha256 }}
+      run: |
+        directory=$RUNNER_TEMP/assay-$VERSION
+        "$GITHUB_ACTION_PATH/install" \
+          "$RUNNER_TEMP/assay-archive/assay-$VERSION-x86_64-linux.tar.gz" "$SHA256" "$directory"
+        echo "$directory" >> "$GITHUB_PATH"
+        echo "directory=$directory" >> "$GITHUB_OUTPUT"
