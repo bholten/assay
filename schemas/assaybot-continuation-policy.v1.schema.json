@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "assaybot-continuation-policy/v1",
+  "description": "A continuation policy: for each of the Warden's five rulings, whether what was ruled on goes on, stops, or is held for someone, and who may answer for each party. All five rulings are written; none has a default. This describes what is read. Admission, afterwards, also refuses a hold on a ruling other than `referred` that names no party, a party with an empty name, a party named in a `for` or listed in `parties` that nobody answers for, and an answerer with an empty name.",
+  "type": "object",
+  "properties": {
+    "continuation_policy": {
+      "const": "assaybot-continuation-policy/v1"
+    },
+    "rulings": {
+      "type": "object",
+      "properties": {
+        "permitted": {
+          "$ref": "#/$defs/then"
+        },
+        "forbidden": {
+          "$ref": "#/$defs/then"
+        },
+        "referred": {
+          "$ref": "#/$defs/then"
+        },
+        "out_of_scope": {
+          "$ref": "#/$defs/then"
+        },
+        "undetermined": {
+          "$ref": "#/$defs/then"
+        }
+      },
+      "required": [
+        "permitted",
+        "forbidden",
+        "referred",
+        "out_of_scope",
+        "undetermined"
+      ],
+      "additionalProperties": false
+    },
+    "parties": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "description": "By the name of a party: those who may answer for it, by the names GitHub gives them. Compared without regard to case."
+    }
+  },
+  "required": [
+    "continuation_policy",
+    "rulings",
+    "parties"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "then": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "then": {
+              "enum": [
+                "go_on",
+                "stop"
+              ]
+            }
+          },
+          "required": [
+            "then"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "then": {
+              "const": "hold"
+            },
+            "for": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "The parties the hold is for. On `referred` they are added to those the decision names."
+            }
+          },
+          "required": [
+            "then"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

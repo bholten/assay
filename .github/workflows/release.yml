@@ -1,4 +1,4 @@
-# Builds `assay` and `warden` for a release, and on a tag publishes
+# Builds `assay`, `warden` and `assaybot` for a release, and on a tag publishes
 # them. The work is in release/: this file only runs it and says who
 # may do what.
 #
@@ -15,7 +15,7 @@
 #                      way to try a change to the build
 #
 # What a release is: one archive, assay-<version>-x86_64-linux.tar.gz,
-# holding the two programs (statically linked) and the licence, and
+# holding the three programs (statically linked) and the licence, and
 # SHA256SUMS. Not the collector, the jq files or the schemas.
 #
 # Two jobs, so that the one which compiles what Hackage serves holds

@@ -43,6 +43,13 @@ library
                       Assay.Dossier,
                       Assay.Interpreter,
                       Assay.Selection,
+                      Assaybot.Command,
+                      Assaybot.Core.Continuation,
+                      Assaybot.Data.V1.Policy,
+                      Assaybot.Data.V1.Signal,
+                      Assaybot.Data.V1.Words,
+                      Assaybot.GitHub,
+                      Assaybot.Signal,
                       Warden.Case,
                       Warden.Command,
                       Warden.Core.Case,
@@ -119,6 +126,21 @@ executable warden
         assay,
         bytestring ==0.11.5.4
     hs-source-dirs:   apps/warden
+    default-language: Haskell2010
+
+-- The gate's reasoning: a continuation policy applied to the
+-- Warden's ruling, and to the approvals people gave in a pull
+-- request's comments. A third program, downstream of the second. Its
+-- modules are `Assaybot.*` in the library, and nothing under
+-- `Assay.*` or `Warden.*` imports them.
+executable assaybot
+    import:           warnings
+    main-is:          Main.hs
+    build-depends:
+        base ^>=4.18.3.0,
+        assay,
+        bytestring ==0.11.5.4
+    hs-source-dirs:   apps/assaybot
     default-language: Haskell2010
 
 test-suite assay-test

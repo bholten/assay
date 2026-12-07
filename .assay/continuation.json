@@ -1,0 +1,11 @@
+{ "continuation_policy": "assaybot-continuation-policy/v1",
+  "rulings": {
+    "permitted":    { "then": "go_on" },
+    "forbidden":    { "then": "stop" },
+    "referred":     { "then": "hold" },
+    "out_of_scope": { "then": "hold", "for": ["maintainer"] },
+    "undetermined": { "then": "hold", "for": ["maintainer"] }
+  },
+  "parties": {
+    "maintainer": ["bholten"]
+  } }

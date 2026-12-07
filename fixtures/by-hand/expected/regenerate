@@ -1,21 +1,29 @@
 #!/bin/sh
-# Writes this directory again: what assay and warden write from the
-# worked example beside it. Run it after a change that is meant to
+# Writes this directory again: what assay, warden and assaybot write
+# from the worked example beside it. Run it after a change that is meant to
 # change a document, read the diff, and commit it with the change.
 # The test suite fails while these files and the programs disagree.
 #
 #   fixtures/by-hand/expected/regenerate
 #
-# ASSAY and WARDEN name the programs (default: the ones cabal builds
-# here). This file is also the list of what each document was made
-# from. A ruling's policy is P-1 (../policy.json) unless its
-# directory holds a policy.json of its own, which is P-1 with one
-# change.
+# ASSAY, WARDEN and ASSAYBOT name the programs (default: the ones
+# cabal builds here). This file is also the list of what each
+# document was made from. A ruling's policy is P-1 (../policy.json)
+# unless its directory holds a policy.json of its own, which is P-1
+# with one change. A signal's continuation policy is C-1
+# (../continuation.json), on the same terms.
+#
+# A signal's comments.json is written here too, from
+# ../comments/<name>.json: the same comments, with the digest of the
+# decision they approve put where @decision@ stands. So a change to
+# that decision is followed, and the approvals here stay approvals
+# of it.
 set -eu
 
 cd "$(dirname "$0")/../../.."
 assay=${ASSAY:-$(cabal list-bin assay)}
 warden=${WARDEN:-$(cabal list-bin warden)}
+bot=${ASSAYBOT:-$(cabal list-bin assaybot)}
 
 here=fixtures/by-hand
 out=$here/expected
@@ -69,4 +77,43 @@ ruling undetermined-no-row-applies  coil-B -      "$out/dossiers/coil-B.json"
 ruling undetermined-not-established coil-A -      $seven
 ruling not-decided                  coil-Z -      $seven
 ruling not-decided-policy-refused   coil-A -      $seven
+}
+
+digest() {
+  if command -v sha256sum > /dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi \
+    | cut -d' ' -f1
+}
+
+# signal NAME RULING SUBJECT REFERENCE DOSSIER...
+#
+# The question of that ruling above, asked of the bot: the same
+# subject, reference and dossiers, under the same policy.
+signal() {
+  name=$1 ruled=$2 subject=$3 reference=$4
+  shift 4
+  policy=$out/rulings/$ruled/policy.json
+  [ -f "$policy" ] || policy=$here/policy.json
+  continuation=$out/signals/$name/continuation.json
+  [ -f "$continuation" ] || continuation=$here/continuation.json
+  mkdir -p "$out/signals/$name"
+  set -- --continuation "$continuation" --policy "$policy" --subject "$subject" "$@"
+  [ "$reference" = - ] || set -- --against "$reference" "$@"
+  if [ -f "$here/comments/$name.json" ]; then
+    sed "s/@decision@/$(digest "$out/rulings/$ruled/decision.json")/g" \
+      "$here/comments/$name.json" > "$out/signals/$name/comments.json"
+    set -- --comments "$out/signals/$name/comments.json" "$@"
+  fi
+  made_or_not "$bot" signal --output "$out/signals/$name/signal.json" "$@"
+}
+
+# shellcheck disable=SC2086
+{
+signal go-on                        permitted         coil-B -      "$out/dossiers/coil-B.json"
+signal stop                         forbidden         coil-C -      $seven
+signal hold                         referred          coil-A coil-B $seven
+signal released                     referred          coil-A coil-B $seven
+signal hold-possibly                referred-possibly coil-G -      $seven
+signal hold-named                   out-of-scope      coil-A -      $seven
+signal not-signalled                not-decided       coil-Z -      $seven
+signal not-signalled-policy-refused referred          coil-A coil-B $seven
 }

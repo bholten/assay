@@ -14,6 +14,16 @@ down then, and kept from there.
 A release is tagged `v` and the version below, and is built by
 `.github/workflows/release.yml`.
 
+## Unreleased
+
+* A third program, `assaybot` (`signal`): a continuation policy
+  applied to the Warden's ruling, and to the approvals people gave in
+  a pull request's comments. It writes go on, stop or hold, and
+  reaches nothing. Formats `assaybot-continuation-policy/v1` and
+  `assaybot-signal/v1`, each with a schema in `schemas/`.
+* The release archive holds `assaybot` beside the other two.
+* `assay` and `warden` write what they wrote.
+
 ## 0.1.0.0 -- 2026-12-05
 
 * First release: `assay` (`assess`, `select`, `explain`,

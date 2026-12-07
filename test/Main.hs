@@ -51,6 +51,12 @@ import qualified Assay.Data.V1.Dossier as WireDossier
 import Assay.Dossier
 import Assay.Interpreter
 import Assay.Selection
+import qualified Assaybot.Command as Bot
+import qualified Assaybot.Core.Continuation as B
+import qualified Assaybot.Data.V1.Policy as WireContinuation
+import qualified Assaybot.Data.V1.Signal as WireSignal
+import qualified Assaybot.GitHub as GitHub
+import qualified Assaybot.Signal as B
 import qualified Warden.Case as W
 import qualified Warden.Command as Warden
 import qualified Warden.Core.Case as W
@@ -91,6 +97,12 @@ tests = testGroup "Assay"
   , wardenAnswers
   , wardenDocuments
   , wardenProperties
+  , botCore
+  , botPolicies
+  , botComments
+  , botByHand
+  , botDocuments
+  , botProperties
   , expectedDocuments
   , schemas
   ]
@@ -1162,6 +1174,39 @@ commandLine = testGroup "The command line"
       filter (not . (`Text.isInfixOf` Text.pack Warden.versionText))
         [ WirePolicy.version, WireDossier.version, WireDecision.version, WireBrief.version ]
         @?= []
+      take 1 (words Bot.versionText) @?= ["assaybot"]
+      take 1 (drop 1 (words Bot.versionText)) @?= take 1 (drop 1 (words versionText))
+      filter (not . (`Text.isInfixOf` Text.pack Bot.versionText))
+        [ WireContinuation.version, WirePolicy.version, WireDossier.version, WireSignal.version ]
+        @?= []
+
+  , testCase "assaybot signal takes what warden decide takes, a continuation policy, and the comments" $ do
+      let asked = ["signal", "--continuation", "c.json", "--policy", "p.json", "--subject", "abc123"]
+          options = Bot.Options
+            { continuation = "c.json", policy = "p.json", subject = "abc123", against = Nothing
+            , comments = Nothing, output = Nothing, dossiers = ["a.json"] }
+      Bot.parseArguments (asked ++ ["a.json"]) @?= Right (Bot.GiveSignal options)
+      Bot.parseArguments (["signal", "a.json", "-o", "out.json", "--comments", "k.json", "--against", "def456"] ++ drop 1 asked ++ ["--", "-odd.json"])
+        @?= Right (Bot.GiveSignal Bot.Options
+              { continuation = "c.json", policy = "p.json", subject = "abc123", against = Just "def456"
+              , comments = Just "k.json", output = Just "out.json", dossiers = ["a.json", "-odd.json"] })
+      map Bot.parseArguments [["version"], ["--version"], ["help"], ["-h"]]
+        @?= [Right Bot.Version, Right Bot.Version, Right Bot.Help, Right Bot.Help]
+      let wrong =
+            [ []
+            , ["signal"]
+            , asked
+            , ["signal", "--policy", "p.json", "--subject", "abc123", "a.json"]
+            , ["signal", "--continuation", "c.json", "--subject", "abc123", "a.json"]
+            , ["signal", "--continuation", "c.json", "--policy", "p.json", "a.json"]
+            , asked ++ ["--subject", "def456", "a.json"]
+            , asked ++ ["--against", "abc123", "a.json"]
+            , asked ++ ["a.json", "--comments"]
+            , asked ++ ["a.json", "--approve"]
+            , ["signal", "--continuation", "c.json", "--policy", "p.json", "--subject", "", "a.json"]
+            , ["decide", "--policy", "p.json", "--subject", "abc123", "a.json"]
+            ]
+      filter (isRight . Bot.parseArguments) wrong @?= []
 
   , testCase "Documents are read as they are on disk" $ do
       let options = AssessOptions
@@ -2948,6 +2993,639 @@ wardenProperties = testGroup "The Warden: properties of a decision"
           kindOf (W.decide reordered found).ruling === kindOf (W.decide policy found).ruling
   ]
 
+-- The bot ---------------------------------------------------------------------------------
+
+continuationFile :: FilePath
+continuationFile = "fixtures/by-hand/continuation.json"
+
+-- C-1, the storekeeper's card by the door, as values.
+doorRulings :: B.Rulings
+doorRulings = holdingReferralsFor []
+
+-- C-1, with a referral also held for the parties given.
+holdingReferralsFor :: [Text] -> B.Rulings
+holdingReferralsFor parties = B.Rulings
+  { permitted = B.ThenGoOn, forbidden = B.ThenStop, referred = B.ThenHold parties
+  , outOfScope = B.ThenHold ["the board"], undetermined = B.ThenHold ["the board"] }
+
+doorParties :: Map Text [Text]
+doorParties = Map.fromList
+  [ ("the board", ["ines", "tomas"]), ("the head rigger", ["rosa"]), ("the stores officer", ["sam"]) ]
+
+continuationOf :: B.Rulings -> Map Text [Text] -> IO B.AdmittedContinuation
+continuationOf rulings parties =
+  either (\problems -> assertFailure ("continuation policy refused: " ++ show problems)) pure (B.admit rulings parties)
+
+thisDecision, anotherDecision :: Digest
+thisDecision    = named "this decision"
+anotherDecision = named "another decision"
+
+approving :: Text -> B.Approval
+approving who = B.Approval { by = who, decision = thisDecision }
+
+-- C-1 applied to a ruling, with these approvals.
+atTheDoor :: B.Ruling -> [B.Approval] -> IO B.Signal
+atTheDoor ruling approvals = do
+  card <- continuationOf doorRulings doorParties
+  pure (B.signal card thisDecision ruling approvals)
+
+toBoardAndRigger :: B.Ruling
+toBoardAndRigger = B.Referred ("the board" :| ["the head rigger"]) []
+
+-- Each party a hold is for, with who approved.
+answeredIn :: B.Signal -> [(Text, [Text])]
+answeredIn given = [ (one.party, one.approvedBy) | one <- given.held ]
+
+namedHow :: B.Signal -> [(Text, [B.Origin])]
+namedHow given = [ (one.party, one.origins) | one <- given.held ]
+
+botCore :: TestTree
+botCore = testGroup "The bot: a continuation policy applied to a ruling"
+  [ testCase "Each ruling is looked up on the card" $ do
+      card <- continuationOf doorRulings doorParties
+      map (\ruling -> (B.signal card thisDecision ruling []).says)
+          [B.Permitted, B.Forbidden, toBoardAndRigger, B.OutOfScope, B.Undetermined]
+        @?= [B.GoOn, B.Stop, B.Hold, B.Hold, B.Hold]
+
+  , testCase "Go on and stop are final: no approval changes either" $ do
+      permitted <- atTheDoor B.Permitted [approving "ines", approving "rosa"]
+      forbidden <- atTheDoor B.Forbidden [approving "ines", approving "rosa"]
+      (permitted.continuation, permitted.held) @?= (B.GoOn, [])
+      (forbidden.continuation, forbidden.held) @?= (B.Stop, [])
+      map snd forbidden.weighed @?= [B.NothingHeld, B.NothingHeld]
+
+  , testCase "A hold is for every party the decision refers to, and is released when each has answered" $ do
+      nobody <- atTheDoor toBoardAndRigger []
+      first  <- atTheDoor toBoardAndRigger [approving "ines"]
+      both   <- atTheDoor toBoardAndRigger [approving "ines", approving "rosa"]
+      [nobody.continuation, first.continuation, both.continuation] @?= [B.Hold, B.Hold, B.GoOn]
+      map B.awaited [nobody, first, both] @?= [["the board", "the head rigger"], ["the head rigger"], []]
+      -- A hold that was released still says it was a hold.
+      both.says @?= B.Hold
+      answeredIn both @?= [("the board", ["ines"]), ("the head rigger", ["rosa"])]
+
+  , testCase "Anyone listed for a party answers for it, and the same person twice is once" $ do
+      given <- atTheDoor toBoardAndRigger [approving "tomas", approving "rosa", approving "tomas", approving "ines"]
+      given.continuation @?= B.GoOn
+      answeredIn given @?= [("the board", ["tomas", "ines"]), ("the head rigger", ["rosa"])]
+
+  , testCase "A party possibly referred to is waited on as well, and is kept apart" $ do
+      given <- atTheDoor (B.Referred ("the stores officer" :| []) ["the head rigger"]) [approving "sam"]
+      namedHow given @?= [("the stores officer", [B.Confirmed]), ("the head rigger", [B.Possible])]
+      (given.continuation, B.awaited given) @?= (B.Hold, ["the head rigger"])
+
+  , testCase "The card's own parties are added to the decision's, and a party named twice is held for once" $ do
+      card <- continuationOf (holdingReferralsFor ["the board", "the stores officer"]) doorParties
+      let given = B.signal card thisDecision toBoardAndRigger [approving "ines", approving "rosa"]
+      namedHow given @?=
+        [ ("the board", [B.Confirmed, B.Named]), ("the head rigger", [B.Confirmed]), ("the stores officer", [B.Named]) ]
+      (given.continuation, B.awaited given) @?= (B.Hold, ["the stores officer"])
+
+  , testCase "A ruling that names nobody is held for the parties the card names" $ do
+      given <- atTheDoor B.OutOfScope [approving "rosa", approving "tomas"]
+      namedHow given @?= [("the board", [B.Named])]
+      given.continuation @?= B.GoOn
+      map snd given.weighed @?= [B.AnswersForNoParty, B.CountedFor ("the board" :| [])]
+
+  , testCase "Someone who answers for two parties answers for both with one approval" $ do
+      card <- continuationOf doorRulings (Map.insert "the head rigger" ["rosa", "ines"] doorParties)
+      let given = B.signal card thisDecision toBoardAndRigger [approving "ines"]
+      given.continuation @?= B.GoOn
+      map snd given.weighed @?= [B.CountedFor ("the board" :| ["the head rigger"])]
+
+  , testCase "An approval of another decision counts for nothing" $ do
+      given <- atTheDoor toBoardAndRigger [B.Approval { by = "ines", decision = anotherDecision }, approving "rosa"]
+      map snd given.weighed @?= [B.AnotherDecision, B.CountedFor ("the head rigger" :| [])]
+      (given.continuation, B.awaited given) @?= (B.Hold, ["the board"])
+      -- And is said to be so where nothing is held, too.
+      settled <- atTheDoor B.Permitted [B.Approval { by = "ines", decision = anotherDecision }]
+      map snd settled.weighed @?= [B.AnotherDecision]
+
+  , testCase "A party nobody is listed for cannot be answered for" $ do
+      given <- atTheDoor (B.Referred ("the rope-maker" :| []) []) [approving "ines", approving "the rope-maker"]
+      [ (one.party, one.answerers) | one <- given.held ] @?= [("the rope-maker", [])]
+      given.continuation @?= B.Hold
+      map snd given.weighed @?= [B.AnswersForNoParty, B.AnswersForNoParty]
+
+  , testCase "People's names are compared without regard to case, and parties' names exactly" $ do
+      given <- atTheDoor toBoardAndRigger [approving "INES", approving "Rosa"]
+      given.continuation @?= B.GoOn
+      other <- atTheDoor (B.Referred ("The Board" :| []) []) [approving "ines"]
+      (other.continuation, [ one.answerers | one <- other.held ]) @?= (B.Hold, [[]])
+  ]
+
+minimalContinuation :: ByteString
+minimalContinuation =
+  "{\"continuation_policy\":\"assaybot-continuation-policy/v1\",\"rulings\":{\"permitted\":{\"then\":\"go_on\"},\"forbidden\":{\"then\":\"stop\"},\"referred\":{\"then\":\"hold\"},\"out_of_scope\":{\"then\":\"stop\"},\"undetermined\":{\"then\":\"hold\",\"for\":[\"p\"]}},\"parties\":{\"p\":[\"a\"]}}"
+
+botPolicies :: TestTree
+botPolicies = testGroup "The bot: continuation policies"
+  [ testCase "The worked example's continuation policy is C-1, and is admitted" $ do
+      card <- either (assertFailure . Text.unpack) pure . WireContinuation.decode =<< BS.readFile continuationFile
+      card @?= WireContinuation.Written { rulings = doorRulings, parties = doorParties }
+      isRight (B.admit card.rulings card.parties) @?= True
+
+  , testCase "A continuation policy is read strictly, and no ruling has a default" $ do
+      isRight (WireContinuation.decode minimalContinuation) @?= True
+      let broken =
+            [ replaceText "\"parties\":" "\"note\":\"\",\"parties\":" minimalContinuation
+            , replaceText "assaybot-continuation-policy/v1" "assaybot-continuation-policy/v2" minimalContinuation
+            , replaceText "\"permitted\":{\"then\":\"go_on\"}," "" minimalContinuation
+            , replaceText "\"forbidden\":" "\"not_decided\":{\"then\":\"stop\"},\"forbidden\":" minimalContinuation
+            , replaceText "{\"then\":\"go_on\"}" "{\"then\":\"go_on\",\"for\":[\"p\"]}" minimalContinuation
+            , replaceText "{\"then\":\"go_on\"}" "{\"then\":\"proceed\"}" minimalContinuation
+            , replaceText "{\"then\":\"go_on\"}" "\"go_on\"" minimalContinuation
+            , replaceText "\"for\":[\"p\"]" "\"for\":\"p\"" minimalContinuation
+            , replaceText "{\"p\":[\"a\"]}" "{\"p\":\"a\"}" minimalContinuation
+            , replaceText "{\"p\":[\"a\"]}" "{\"p\":[\"a\"],\"p\":[\"b\"]}" minimalContinuation
+            , minimalContinuation <> "x"
+            ]
+      filter (isRight . WireContinuation.decode) broken @?= []
+
+  , testCase "A hold is for someone: admission refuses one that nobody could release" $ do
+      let refusing rulings parties = either NE.toList (const []) (B.admit rulings parties)
+          holding undetermined = B.Rulings
+            { permitted = B.ThenGoOn, forbidden = B.ThenStop, referred = B.ThenHold []
+            , outOfScope = B.ThenStop, undetermined = undetermined }
+      refusing doorRulings doorParties @?= []
+      -- A referral names its own parties; nothing else does.
+      refusing (holding (B.ThenHold [])) doorParties @?= [B.HoldForNobody B.WhenUndetermined]
+      refusing (holding (B.ThenHold ["the rope-maker"])) doorParties @?= [B.NobodyAnswersFor "the rope-maker"]
+      refusing (holding (B.ThenHold ["the board"])) (Map.insert "the rope-maker" [] doorParties)
+        @?= [B.NobodyAnswersFor "the rope-maker"]
+      refusing (holding (B.ThenHold [""])) doorParties @?= [B.UnnamedParty]
+      refusing (holding B.ThenStop) (Map.insert "" ["ines"] doorParties) @?= [B.UnnamedParty]
+      refusing (holding B.ThenStop) (Map.insert "the board" ["ines", ""] doorParties) @?= [B.UnnamedAnswerer "the board"]
+      -- Every problem is reported, not only the first.
+      length (refusing (holding (B.ThenHold [])) (Map.fromList [("", []), ("q", [""])])) @?= 4
+  ]
+
+-- Comments, as GitHub lists them ------------------------------------------------------
+
+-- A comment: its number, its author if GitHub names one, what it
+-- says, and whether it was edited.
+githubComment :: Integer -> Maybe Text -> Text -> Bool -> J.Value
+githubComment number author body edited =
+  J.object
+    [ ("id", J.toJSON number)
+    , ("user", maybe J.Null (\login -> J.object [("login", J.String login)]) author)
+    , ("body", J.String body)
+    , ("created_at", J.String "2026-03-02T09:14:00Z")
+    , ("updated_at", J.String (if edited then "2026-03-02T10:02:00Z" else "2026-03-02T09:14:00Z"))
+    , ("html_url", J.String "https://example.invalid/a-field-this-does-not-read")
+    ]
+
+approveLine :: Digest -> Text
+approveLine digest = "/assaybot approve " <> digestHex digest
+
+-- An approval of a decision, in a comment of its own, not edited.
+approvalBy :: Integer -> Text -> Digest -> J.Value
+approvalBy number author digest = githubComment number (Just author) (approveLine digest) False
+
+commentList :: [J.Value] -> ByteString
+commentList = LazyBytes.toStrict . J.encode
+
+saying :: Text -> [GitHub.Said]
+saying body = GitHub.said GitHub.Comment { id = 1, author = Just "ines", body = body, edited = False }
+
+botComments :: TestTree
+botComments = testGroup "The bot: approvals as they are given on GitHub"
+  [ testCase "A line whose first word is the command word is addressed to the bot, and no other is" $ do
+      let hex = digestHex thisDecision
+      saying ("/assaybot approve " <> hex) @?= [GitHub.Approve thisDecision]
+      saying ("  /assaybot   approve\t" <> hex <> "  ") @?= [GitHub.Approve thisDecision]
+      saying ("Looks right to me.\r\n\r\n/assaybot approve " <> hex <> "\r\n") @?= [GitHub.Approve thisDecision]
+      saying ("/assaybot approve " <> Text.toUpper hex) @?= [GitHub.Approve thisDecision]
+      -- Quoting a command, or mentioning one, gives none.
+      saying ("> /assaybot approve " <> hex) @?= []
+      saying ("I would say /assaybot approve " <> hex) @?= []
+      saying ("`/assaybot approve " <> hex <> "`") @?= []
+      saying ("/assaybotapprove " <> hex) @?= []
+      saying "Nothing to do with it." @?= []
+      -- Each line is read.
+      saying ("/assaybot approve " <> hex <> "\n/assaybot approve " <> digestHex anotherDecision)
+        @?= [GitHub.Approve thisDecision, GitHub.Approve anotherDecision]
+
+  , testCase "A decision is named by its whole digest, and by nothing shorter" $ do
+      let hex = digestHex thisDecision
+      saying "/assaybot approve" @?= [GitHub.NotUnderstood]
+      saying ("/assaybot approve " <> Text.take 12 hex) @?= [GitHub.NotUnderstood]
+      saying ("/assaybot approve " <> hex <> " please") @?= [GitHub.NotUnderstood]
+      saying ("/assaybot approved " <> hex) @?= [GitHub.NotUnderstood]
+      saying ("/assaybot reject " <> hex) @?= [GitHub.NotUnderstood]
+      saying "/assaybot" @?= [GitHub.NotUnderstood]
+
+  , testCase "Comments are read as GitHub lists them, and fields not used are passed over" $ do
+      let bytes = commentList
+            [ githubComment 7 (Just "ines") "one" False
+            , githubComment 8 Nothing "two" False
+            , githubComment 9 (Just "rosa") "three" True ]
+      GitHub.decode bytes @?= Right
+        [ GitHub.Comment { id = 7, author = Just "ines", body = "one", edited = False }
+        , GitHub.Comment { id = 8, author = Nothing, body = "two", edited = False }
+        , GitHub.Comment { id = 9, author = Just "rosa", body = "three", edited = True } ]
+      -- A comment with no text says nothing.
+      fmap (map (\comment -> comment.body))
+           (GitHub.decode "[{\"id\":1,\"user\":{\"login\":\"ines\"},\"created_at\":\"t\",\"updated_at\":\"t\"}]")
+        @?= Right [""]
+      GitHub.decode "[]" @?= Right []
+
+  , testCase "Each comment is read once, in the order of its number, whatever order the list is in" $ do
+      let one = githubComment 7 (Just "ines") "one" False
+          two = githubComment 8 (Just "rosa") "two" False
+      GitHub.decode (commentList [two, one, two]) @?= GitHub.decode (commentList [one, two])
+      -- Two entries with one number that differ: nothing chooses between them.
+      isLeft (GitHub.decode (commentList [one, githubComment 7 (Just "ines") "another" False])) @?= True
+
+  , testCase "A list that does not say what is needed is refused" $ do
+      let unreadable =
+            [ "{}"
+            , "[{\"user\":{\"login\":\"ines\"},\"body\":\"\",\"created_at\":\"t\",\"updated_at\":\"t\"}]"
+            -- Without both times there is no telling whether it was edited.
+            , "[{\"id\":1,\"user\":{\"login\":\"ines\"},\"body\":\"\",\"created_at\":\"t\"}]"
+            , "[{\"id\":1,\"user\":{\"login\":\"ines\"},\"body\":\"\",\"updated_at\":\"t\"}]"
+            , "[{\"id\":\"1\",\"user\":{\"login\":\"ines\"},\"body\":\"\",\"created_at\":\"t\",\"updated_at\":\"t\"}]"
+            , "[{\"id\":1,\"user\":\"ines\",\"body\":\"\",\"created_at\":\"t\",\"updated_at\":\"t\"}]"
+            , "[] []"
+            ]
+      filter (isRight . GitHub.decode) unreadable @?= []
+  ]
+
+-- By hand: the seven coils at the door ------------------------------------------------
+
+{-
+A coil at the door: P-1 and C-1, each revised, the question, and the
+comments. The comments are written once the decision's digest is
+known, as they are in life: nobody can approve a decision before it
+is made.
+-}
+atDoor :: (ByteString -> ByteString) -> (ByteString -> ByteString) -> String -> Maybe String -> [ByteString]
+       -> (Digest -> [J.Value]) -> IO B.Result
+atDoor revisePolicy reviseContinuation coil reference dossiers commenting = do
+  policy <- revisePolicy <$> BS.readFile policyFile
+  card   <- reviseContinuation <$> BS.readFile continuationFile
+  let asking comments = B.signalDocuments B.Documents
+        { continuation = card, comments = comments
+        , subject = Text.pack ("coil-" ++ coil), reference = fmap (Text.pack . ("coil-" ++)) reference
+        , policy = policy, dossiers = dossiers }
+  pure (asking (Just (commentList (commenting (decisionNamed (asking Nothing))))))
+
+decisionNamed :: B.Result -> Digest
+decisionNamed (B.Given given)   = given.decision
+decisionNamed (B.NotGiven none) = none.decision
+
+signalled :: B.Result -> IO B.Signalled
+signalled (B.Given given)   = pure given
+signalled (B.NotGiven none) = assertFailure ("no signal: " ++ show none.obstacles)
+
+-- Under P-1 and C-1 as they stand.
+doorCase :: String -> Maybe String -> [ByteString] -> (Digest -> [J.Value]) -> IO B.Signalled
+doorCase coil reference dossiers commenting =
+  signalled =<< atDoor (\policy -> policy) (\card -> card) coil reference dossiers commenting
+
+-- What each command came to, by the number of its comment.
+cameTo :: B.Signalled -> [(Integer, B.Came)]
+cameTo given = [ (one.comment, one.came) | one <- given.commands ]
+
+setAside :: B.SetAside -> B.Came
+setAside = B.SetAside
+
+-- A policy that lists another standard than the one the coils were
+-- assessed under.
+underAnotherStandard :: ByteString -> ByteString
+underAnotherStandard =
+  replaceText "cc7ccc18bd4ce9494c2a328421217cdd882afe968e292a3d49bda5b5d783bab1"
+              "0000000000000000000000000000000000000000000000000000000000000000"
+
+rowRopeMaker :: Text
+rowRopeMaker = "{ \"id\": \"7\", \"outcome\": \"refer\", \"to\": \"the rope-maker\", \"when\": { \"flags\": { \"frayed\": [\"fired\"] } } }"
+
+botByHand :: TestTree
+botByHand = testGroup "The bot: by hand (assaybot.md, the seven coils at the door)"
+  [ testCase "B alone is permitted, and goes on with nobody asked" $ do
+      b     <- coilDossier "B"
+      given <- doorCase "B" Nothing [b] (const [])
+      (given.made.decision.ruling, given.found.continuation, given.found.held) @?= (W.Permitted, B.GoOn, [])
+
+  , testCase "C is forbidden, and stops whoever approves" $ do
+      seven <- sevenCoils
+      given <- doorCase "C" Nothing seven (\decision -> [approvalBy 1 "rosa" decision, approvalBy 2 "ines" decision])
+      (given.made.decision.ruling, given.found.continuation) @?= (W.Forbidden, B.Stop)
+      cameTo given @?= [(1, setAside B.NothingToRelease), (2, setAside B.NothingToRelease)]
+
+  , testCase "A is referred to the board and the head rigger, and holds until both have answered" $ do
+      seven <- sevenCoils
+      let asked = doorCase "A" (Just "B") seven
+      nobody <- asked (const [])
+      first  <- asked (\decision -> [approvalBy 1 "ines" decision])
+      both   <- asked (\decision -> [approvalBy 1 "ines" decision, approvalBy 2 "rosa" decision])
+      map (\given -> (given.found.continuation, B.awaited given.found)) [nobody, first, both]
+        @?= [ (B.Hold, ["the board", "the head rigger"]), (B.Hold, ["the head rigger"]), (B.GoOn, []) ]
+      cameTo both @?= [ (1, B.Counted ("the board" :| [])), (2, B.Counted ("the head rigger" :| [])) ]
+
+  , testCase "An approval is of one decision: A beside B alone is another, and the approval does not follow" $ do
+      seven <- sevenCoils
+      among <- doorCase "A" (Just "B") seven (const [])
+      alone <- doorCase "A" (Just "B") (take 2 seven)
+                 (const [approvalBy 1 "ines" among.decision, approvalBy 2 "rosa" among.decision])
+      (among.made.decision.ruling == alone.made.decision.ruling, among.decision == alone.decision) @?= (True, False)
+      cameTo alone @?= [(1, setAside B.ForAnotherDecision), (2, setAside B.ForAnotherDecision)]
+      alone.found.continuation @?= B.Hold
+
+  , testCase "What does not count is set aside, each for its reason, and changes nothing" $ do
+      seven <- sevenCoils
+      given <- doorCase "A" (Just "B") seven $ \decision ->
+        [ approvalBy 1 "ines" decision
+        , approvalBy 2 "sam" decision
+        , githubComment 3 (Just "rosa") (approveLine decision) True
+        , githubComment 4 (Just "rosa") ("> " <> approveLine decision <> "\n\n/assaybot approved") False
+        , githubComment 5 Nothing (approveLine decision) False
+        ]
+      cameTo given @?=
+        [ (1, B.Counted ("the board" :| [])), (2, setAside B.ForNoParty), (3, setAside B.Edited)
+        , (4, setAside B.NotACommand), (5, setAside B.Unattributed) ]
+      (given.found.continuation, B.awaited given.found) @?= (B.Hold, ["the head rigger"])
+      -- An edited comment is set aside whatever it says.
+      [ one.approves | one <- given.commands ] @?= [Just given.decision, Just given.decision, Just given.decision, Nothing, Just given.decision]
+
+  , testCase "G is referred to the stores officer, who answers for it" $ do
+      seven <- sevenCoils
+      given <- doorCase "G" Nothing seven (\decision -> [approvalBy 1 "sam" decision])
+      (given.found.says, given.found.continuation) @?= (B.Hold, B.GoOn)
+
+  , testCase "G, possibly also for the rope-maker, holds: C-1 lists nobody for the rope-maker" $ do
+      seven <- sevenCoils
+      given <- signalled =<< atDoor (withRow rowRopeMaker) (\card -> card) "G" Nothing seven
+                 (\decision -> [approvalBy 1 "sam" decision])
+      [ (one.party, one.origins, one.answerers, one.approvedBy) | one <- given.found.held ] @?=
+        [ ("the stores officer", [B.Confirmed], ["sam"], ["sam"]), ("the rope-maker", [B.Possible], [], []) ]
+      given.found.continuation @?= B.Hold
+
+  , testCase "A under another standard is out of scope, and is held for the board" $ do
+      seven  <- sevenCoils
+      let asked = fmap (\given -> (given.made.decision.ruling, given.found.continuation)) . (signalled =<<)
+                    . atDoor underAnotherStandard (\card -> card) "A" Nothing seven
+      nobody <- asked (const [])
+      rigger <- asked (\decision -> [approvalBy 1 "rosa" decision])
+      board  <- asked (\decision -> [approvalBy 1 "tomas" decision])
+      [nobody, rigger, board] @?= [(W.OutOfScope, B.Hold), (W.OutOfScope, B.Hold), (W.OutOfScope, B.GoOn)]
+
+  , testCase "B alone, with P-1's permit struck, is undetermined, and is held for the board" $ do
+      b     <- coilDossier "B"
+      given <- signalled =<< atDoor withoutRow6 (\card -> card) "B" Nothing [b] (const [])
+      (given.made.decision.ruling, given.found.continuation, B.awaited given.found)
+        @?= (W.Undetermined W.NoRowApplies, B.Hold, ["the board"])
+
+  , testCase "A card that says go on for a referral lets A go on, and one that says stop stops it" $ do
+      seven <- sevenCoils
+      let saysOfReferral word = replaceText "\"referred\":     { \"then\": \"hold\" }" ("\"referred\":     { \"then\": \"" <> word <> "\" }")
+          asked word = fmap (\given -> given.found.continuation) . (signalled =<<)
+                         $ atDoor (\policy -> policy) (saysOfReferral word) "A" (Just "B") seven
+                             (\decision -> [approvalBy 1 "ines" decision, approvalBy 2 "rosa" decision])
+      waved   <- asked "go_on"
+      stopped <- asked "stop"
+      (waved, stopped) @?= (B.GoOn, B.Stop)
+  ]
+
+botDocuments :: TestTree
+botDocuments = testGroup "The bot: from documents to a signal"
+  [ testCase "A signal is a pure function of its documents: order and copies change no byte" $ do
+      seven  <- sevenCoils
+      policy <- BS.readFile policyFile
+      card   <- BS.readFile continuationFile
+      let asking dossiers = WireSignal.encode (B.signalDocuments B.Documents
+            { continuation = card, comments = Nothing, subject = "coil-A", reference = Just "coil-B"
+            , policy = policy, dossiers = dossiers })
+      asking (reverse seven)         @?= asking seven
+      asking (seven ++ take 3 seven) @?= asking seven
+      -- The comments are one document, named by its bytes; what is
+      -- read from it does not depend on their order.
+      let reading handed = fmap (\given -> (given.found, given.commands)) . signalled =<<
+            atDoor (\same -> same) (\same -> same) "A" (Just "B") seven handed
+          comments decision = [approvalBy 1 "ines" decision, approvalBy 2 "sam" decision, approvalBy 3 "rosa" decision]
+      forwards  <- reading comments
+      backwards <- reading (reverse . comments)
+      twice     <- reading (\decision -> comments decision ++ comments decision)
+      (backwards, twice) @?= (forwards, forwards)
+
+  , testCase "The decision named is the one `warden decide` writes, byte for byte" $ do
+      seven  <- sevenCoils
+      policy <- BS.readFile policyFile
+      given  <- doorCase "A" (Just "B") seven (const [])
+      let decided = W.decideDocuments W.Documents
+            { subject = "coil-A", reference = Just "coil-B", policy = policy, dossiers = seven }
+      given.decision @?= digestOf (LazyBytes.toStrict (WireDecision.encode decided))
+      kept <- BS.readFile (expectedFile "rulings/referred/decision.json")
+      given.decision @?= digestOf kept
+
+  , testCase "No signal is not a hold" $ do
+      seven  <- sevenCoils
+      policy <- BS.readFile policyFile
+      card   <- BS.readFile continuationFile
+      let obstaclesTo coil cardBytes comments =
+            case B.signalDocuments B.Documents
+                   { continuation = cardBytes, comments = comments, subject = coil, reference = Nothing
+                   , policy = policy, dossiers = seven } of
+              B.Given _       -> []
+              B.NotGiven none -> NE.toList none.obstacles
+      obstaclesTo "coil-A" card Nothing @?= []
+      obstaclesTo "coil-Z" card Nothing @?= [B.NoDecision]
+      obstaclesTo "coil-A" (card <> "x") Nothing @?= [B.ContinuationUnreadable "content after the end of the document"]
+      obstaclesTo "coil-A" (replaceText "\"undetermined\": { \"then\": \"hold\", \"for\": [\"the board\"] }"
+                                        "\"undetermined\": { \"then\": \"hold\" }" card) Nothing
+        @?= [B.ContinuationRefused (B.HoldForNobody B.WhenUndetermined :| [])]
+      [ () | B.CommentsUnreadable _ <- obstaclesTo "coil-A" card (Just "{}") ] @?= [()]
+      -- Every obstacle is reported, not only the first.
+      length (obstaclesTo "coil-Z" "{}" (Just "{}")) @?= 3
+
+  , testCase "No comments, and a list of none, come to the same signal but for the document named" $ do
+      seven  <- sevenCoils
+      policy <- BS.readFile policyFile
+      card   <- BS.readFile continuationFile
+      let asking comments = B.signalDocuments B.Documents
+            { continuation = card, comments = comments, subject = "coil-A", reference = Just "coil-B"
+            , policy = policy, dossiers = seven }
+      without <- signalled (asking Nothing)
+      empty   <- signalled (asking (Just "[]"))
+      (without.found, without.commands) @?= (empty.found, empty.commands)
+      (without.comments, empty.comments) @?= (Nothing, Just (digestOf "[]"))
+
+  , testCase "One line for whoever is watching, and a document either way" $ do
+      seven <- sevenCoils
+      b     <- coilDossier "B"
+      let asked coil reference dossiers = atDoor (\policy -> policy) (\card -> card) coil reference dossiers
+      lines' <- mapM (fmap Bot.summary)
+        [ asked "B" Nothing [b] (const [])
+        , asked "C" Nothing seven (const [])
+        , asked "A" (Just "B") seven (\decision -> [approvalBy 1 "ines" decision])
+        , asked "A" (Just "B") seven (\decision -> [approvalBy 1 "ines" decision, approvalBy 2 "rosa" decision])
+        , asked "Z" Nothing seven (const []) ]
+      lines' @?=
+        [ "coil-B: go_on (permitted)"
+        , "coil-C: stop (forbidden)"
+        , "coil-A: hold (referred; waiting for the head rigger)"
+        , "coil-A: go_on (referred; every party approved)"
+        , "no signal (1 obstacle(s); see the document)" ]
+      -- A card that is refused, with everything that is wrong with it,
+      -- and comments that cannot be read.
+      policy <- BS.readFile policyFile
+      let refused = "{\"continuation_policy\":\"assaybot-continuation-policy/v1\",\"rulings\":{\"permitted\":{\"then\":\"go_on\"},\"forbidden\":{\"then\":\"stop\"},\"referred\":{\"then\":\"hold\",\"for\":[\"the rope-maker\"]},\"out_of_scope\":{\"then\":\"hold\"},\"undetermined\":{\"then\":\"stop\"}},\"parties\":{\"\":[\"ines\"],\"the board\":[\"\"]}}"
+          none card comments = decodeUtf8 (LazyBytes.toStrict (WireSignal.encode (B.signalDocuments B.Documents
+            { continuation = card, comments = comments, subject = "coil-Z", reference = Just "coil-B"
+            , policy = policy, dossiers = seven })))
+      filter (not . (`Text.isInfixOf` none refused (Just "{}")))
+        [ "\"outcome\":\"not_signalled\""
+        , "\"subject\":\"coil-Z\",\"reference\":\"coil-B\""
+        , "{\"problem\":\"hold_for_nobody\",\"ruling\":\"out_of_scope\"}"
+        , "{\"problem\":\"unnamed_party\"}"
+        , "{\"problem\":\"nobody_answers_for\",\"party\":\"the rope-maker\"}"
+        , "{\"problem\":\"unnamed_answerer\",\"party\":\"the board\"}"
+        , "{\"obstacle\":\"comments_unreadable\",\"detail\":"
+        , "{\"obstacle\":\"no_decision\"}" ] @?= []
+      Text.isInfixOf "{\"obstacle\":\"continuation_policy_unreadable\",\"detail\":" (none "[]" Nothing) @?= True
+
+  , testCase "Documents are read as they are on disk, and a file that cannot be read stops the run" $ do
+      let options comments = Bot.Options
+            { continuation = continuationFile, policy = policyFile, subject = "coil-A", against = Just "coil-B"
+            , comments = comments, output = Nothing
+            , dossiers = [expectedFile "dossiers/coil-A.json", expectedFile "dossiers/coil-B.json"] }
+          kept = expectedFile "signals/hold/comments.json"
+      docs  <- either assertFailure pure =<< Bot.readDocuments (options (Just kept))
+      card  <- BS.readFile continuationFile
+      a     <- coilDossier "A"
+      handed <- BS.readFile kept
+      (docs.continuation, docs.comments, docs.subject, docs.reference) @?= (card, Just handed, "coil-A", Just "coil-B")
+      take 1 docs.dossiers @?= [a]
+      plain <- either assertFailure pure =<< Bot.readDocuments (options Nothing)
+      plain.comments @?= Nothing
+      missing <- Bot.readDocuments (options (Just "fixtures/by-hand/no-such-comments.json"))
+      either (const True) (const False) missing @?= True
+
+  , testCase "The signal on the wire: what was ruled, what follows, and who is waited on" $ do
+      seven <- sevenCoils
+      let bytes = fmap (LazyBytes.toStrict . WireSignal.encode)
+                    . atDoor (\policy -> policy) (\card -> card) "A" (Just "B") seven
+      held  <- bytes (\decision -> [approvalBy 1 "ines" decision])
+      value <- either (assertFailure . Text.unpack) pure (strictValue held)
+      sort (keysOf value) @?= sort
+        [ "signal", "outcome", "continuation_policy", "policy", "subject", "reference", "dossiers"
+        , "comments", "decision", "ruling", "then", "continuation", "held_for", "commands" ]
+      (value .> "ruling", value .> "then", value .> "continuation")
+        @?= (J.String "referred", J.String "hold", J.String "hold")
+      [ (party .> "party", party .> "approved_by") | J.Array parties <- [value .> "held_for"], party <- toList parties ]
+        @?= [ (J.String "the board", J.toJSON ["ines" :: Text]), (J.String "the head rigger", J.toJSON ([] :: [Text])) ]
+      -- Where nothing is held, nobody is listed.
+      b       <- coilDossier "B"
+      settled <- LazyBytes.toStrict . WireSignal.encode <$> atDoor (\policy -> policy) (\card -> card) "B" Nothing [b] (const [])
+      plain   <- either (assertFailure . Text.unpack) pure (strictValue settled)
+      ("held_for" `elem` keysOf plain, "reference" `elem` keysOf plain) @?= (False, False)
+  ]
+
+-- Properties of a signal ----------------------------------------------------------------
+
+botPartyNames, botPeople :: [Text]
+botPartyNames = ["p", "q", "r"]
+botPeople     = ["a", "b", "c", "d"]
+
+-- Who answers for whom. A party may be left out: then nobody does.
+genAnswerers :: Gen (Map Text [Text])
+genAnswerers = do
+  listed <- sublistOf botPartyNames
+  Map.fromList <$> mapM (\party -> (,) party <$> (sublistOf botPeople `suchThat` (not . null))) listed
+
+genThen :: [Text] -> Bool -> Gen B.Then
+genThen listed referral = frequency
+  ([ (1, pure B.ThenGoOn), (1, pure B.ThenStop) ]
+   ++ [ (3, B.ThenHold <$> (sublistOf listed `suchThat` (\for -> referral || not (null for)))) | referral || not (null listed) ])
+
+genCard :: Gen B.AdmittedContinuation
+genCard = (do
+  parties      <- genAnswerers
+  let listed = Map.keys parties
+  permitted    <- genThen listed False
+  forbidden    <- genThen listed False
+  referred     <- genThen listed True
+  outOfScope   <- genThen listed False
+  undetermined <- genThen listed False
+  pure (B.admit B.Rulings { permitted = permitted, forbidden = forbidden, referred = referred
+                          , outOfScope = outOfScope, undetermined = undetermined } parties))
+  `suchThatMap` either (const Nothing) Just
+
+genBotRuling :: Gen B.Ruling
+genBotRuling = frequency
+  [ (1, pure B.Permitted), (1, pure B.Forbidden), (1, pure B.OutOfScope), (1, pure B.Undetermined)
+  , (4, do confirmed <- sublistOf botPartyNames `suchThat` (not . null)
+           possible  <- sublistOf botPartyNames
+           pure (B.Referred (NE.fromList confirmed) possible)) ]
+
+genApprovals :: Gen [B.Approval]
+genApprovals = listOf $ do
+  who   <- elements botPeople
+  about <- frequency [(4, pure thisDecision), (1, pure anotherDecision)]
+  pure B.Approval { by = who, decision = about }
+
+-- Who has answered for each party, whatever order they answered in.
+answeredSet :: B.Signal -> [(Text, Set.Set Text)]
+answeredSet given = [ (one.party, Set.fromList one.approvedBy) | one <- given.held ]
+
+botProperties :: TestTree
+botProperties = testGroup "The bot: properties of a signal"
+  [ testProperty "Silence is never assent: with no approval, what follows is what the card says" $
+      forAll genCard $ \card -> forAll genBotRuling $ \ruling ->
+        let given = B.signal card thisDecision ruling []
+        in given.continuation === given.says
+
+  , testProperty "Go on and stop are final, whoever approves" $
+      forAll genCard $ \card -> forAll genBotRuling $ \ruling -> forAll genApprovals $ \approvals ->
+        let given = B.signal card thisDecision ruling approvals
+        in given.says == B.Hold || (given.continuation == given.says && null given.held)
+
+  , testProperty "A hold goes on exactly when every party it is for has an approval of this decision from someone listed for it" $
+      forAll genCard $ \card -> forAll genBotRuling $ \ruling -> forAll genApprovals $ \approvals ->
+        let given    = B.signal card thisDecision ruling approvals
+            answered party =
+              not (null [ () | approval <- approvals, approval.decision == thisDecision
+                             , approval.by `elem` Map.findWithDefault [] party card.parties ])
+        in given.says /= B.Hold
+             || (not (null given.held)
+                 && (given.continuation == B.GoOn) == all (\one -> answered one.party) given.held)
+
+  , testProperty "A hold is for every party the decision names, and every party the card names for that ruling" $
+      forAll genCard $ \card -> forAll genBotRuling $ \ruling ->
+        let given = B.signal card thisDecision ruling []
+            named' = case B.thenFor card ruling of
+              B.ThenHold for -> for
+              _              -> []
+            referredTo = case ruling of
+              B.Referred confirmed possible -> NE.toList confirmed ++ possible
+              _                             -> []
+        in given.says /= B.Hold
+             || Set.fromList (map (\one -> one.party) given.held) == Set.fromList (referredTo ++ named')
+
+  , testProperty "Approvals of another decision change nothing" $
+      forAll genCard $ \card -> forAll genBotRuling $ \ruling -> forAll genApprovals $ \approvals ->
+        let given = B.signal card thisDecision ruling approvals
+            about = B.signal card thisDecision ruling [ approval | approval <- approvals, approval.decision == thisDecision ]
+        in (given.continuation, given.held) === (about.continuation, about.held)
+
+  , testProperty "More approvals never hold what fewer released" $
+      forAll genCard $ \card -> forAll genBotRuling $ \ruling -> forAll genApprovals $ \fewer -> forAll genApprovals $ \more ->
+        let before = B.signal card thisDecision ruling fewer
+            after  = B.signal card thisDecision ruling (fewer ++ more)
+        in before.continuation /= B.GoOn || after.continuation == B.GoOn
+
+  , testProperty "The order approvals come in changes neither what follows nor who answered for whom" $
+      forAll genCard $ \card -> forAll genBotRuling $ \ruling -> forAll genApprovals $ \approvals ->
+        forAll (shuffle approvals) $ \shuffled ->
+          let given = B.signal card thisDecision ruling approvals
+              other = B.signal card thisDecision ruling shuffled
+          in (given.continuation, answeredSet given) === (other.continuation, answeredSet other)
+
+  , testProperty "Every approval handed in is weighed, in the order it came" $
+      forAll genCard $ \card -> forAll genBotRuling $ \ruling -> forAll genApprovals $ \approvals ->
+        map fst (B.signal card thisDecision ruling approvals).weighed === approvals
+  ]
+
 -- What the programs write from the worked example ---------------------
 
 expectedFile :: FilePath -> FilePath
@@ -2984,13 +3662,50 @@ rulingCases =
 rulingPolicy :: String -> Bool -> FilePath
 rulingPolicy name own = if own then expectedFile ("rulings/" ++ name ++ "/policy.json") else policyFile
 
-rulingResult :: (String, String, Maybe String, Bool, [String]) -> IO W.Result
-rulingResult (name, coil, reference, own, handed) = do
+rulingDocuments :: (String, String, Maybe String, Bool, [String]) -> IO W.Documents
+rulingDocuments (name, coil, reference, own, handed) = do
   policy   <- BS.readFile (rulingPolicy name own)
   dossiers <- mapM (\one -> if one == "not assessed" then dossierNotAssessed else coilDossier one) handed
-  pure (W.decideDocuments W.Documents
+  pure W.Documents
     { subject = Text.pack ("coil-" ++ coil), reference = fmap (Text.pack . ("coil-" ++)) reference
-    , policy = policy, dossiers = dossiers })
+    , policy = policy, dossiers = dossiers }
+
+rulingResult :: (String, String, Maybe String, Bool, [String]) -> IO W.Result
+rulingResult one = W.decideDocuments <$> rulingDocuments one
+
+{-
+The signals kept under `expected/signals`: the ruling whose question
+is asked again, whether the directory has a continuation policy of
+its own (C-1 with one change), and whether comments were handed in.
+This is the list in `fixtures/by-hand/expected/regenerate`, which
+writes the files.
+-}
+signalCases :: [(String, String, Bool, Bool)]
+signalCases =
+  [ ("go-on",                        "permitted",         False, False)
+  , ("stop",                         "forbidden",         False, True)
+  , ("hold",                         "referred",          False, True)
+  , ("released",                     "referred",          False, True)
+  , ("hold-possibly",                "referred-possibly", False, True)
+  , ("hold-named",                   "out-of-scope",      False, False)
+  , ("not-signalled",                "not-decided",       False, False)
+  , ("not-signalled-policy-refused", "referred",          True,  False)
+  ]
+
+signalContinuation :: String -> Bool -> FilePath
+signalContinuation name own =
+  if own then expectedFile ("signals/" ++ name ++ "/continuation.json") else continuationFile
+
+signalResult :: (String, String, Bool, Bool) -> IO B.Result
+signalResult (name, ruled, own, commented) = do
+  asked    <- case [ one | one@(ruling, _, _, _, _) <- rulingCases, ruling == ruled ] of
+    one : _ -> rulingDocuments one
+    []      -> assertFailure ("no ruling is kept under the name " ++ ruled)
+  card     <- BS.readFile (signalContinuation name own)
+  comments <- if commented then Just <$> BS.readFile (expectedFile ("signals/" ++ name ++ "/comments.json")) else pure Nothing
+  pure (B.signalDocuments B.Documents
+    { continuation = card, comments = comments, subject = asked.subject, reference = asked.reference
+    , policy = asked.policy, dossiers = asked.dossiers })
 
 -- A kept file holds exactly what is written now.
 keeps :: FilePath -> LazyBytes.ByteString -> IO ()
@@ -3033,6 +3748,35 @@ expectedDocuments = testGroup "The documents kept under fixtures/by-hand/expecte
       -- Both causes of an undetermined ruling.
       [ cause | W.Made made <- results, W.Undetermined cause <- [made.decision.ruling] ]
         @?= [W.NoRowApplies, W.NotSettled ("7" :| [])]
+
+  , testGroup "A signal for every kind there is"
+      [ testCase name $ keeps ("signals/" ++ name ++ "/signal.json") . WireSignal.encode =<< signalResult one
+      | one@(name, _, _, _) <- signalCases ]
+
+  , testCase "Each comment kept approves the decision kept for its ruling" $
+      sequence_
+        [ do template <- BS.readFile ("fixtures/by-hand/comments/" ++ name ++ ".json")
+             decision <- BS.readFile (expectedFile ("rulings/" ++ ruled ++ "/decision.json"))
+             keeps ("signals/" ++ name ++ "/comments.json")
+                   (LazyBytes.fromStrict (replaceText "@decision@" (digestHex (digestOf decision)) template))
+        | (name, ruled, _, True) <- signalCases ]
+
+  , testCase "Between them the signals kept are every kind there is, and every reason a command is set aside" $ do
+      results <- mapM signalResult signalCases
+      let kinds = [ case result of
+                      B.NotGiven _  -> "not signalled"
+                      B.Given given -> case (given.found.says, given.found.continuation) of
+                        (B.Hold, B.GoOn) -> "released"
+                        (_, B.GoOn)      -> "go on"
+                        (_, B.Stop)      -> "stop"
+                        (_, B.Hold)      -> "hold"
+                  | result <- results ] :: [String]
+      Set.fromList kinds @?= Set.fromList ["go on", "stop", "hold", "released", "not signalled"]
+      Set.fromList [ show why | B.Given given <- results, one <- given.commands, B.SetAside why <- [one.came] ]
+        @?= Set.fromList (map show [minBound .. maxBound :: B.SetAside])
+      -- Every way a party comes to be held for.
+      Set.fromList [ origin | B.Given given <- results, one <- given.found.held, origin <- one.origins ]
+        @?= Set.fromList [minBound .. maxBound]
   ]
 
 -- The schemas ---------------------------------------------------------------------
@@ -3109,6 +3853,32 @@ schemas = testGroup "The schemas describe what is read and written"
   , agreesOnRefusals "assay-report.v1" "report" "claim" (isRight . WireReport.decode) (coilFile "A" "tensile")
   , agreesOnRefusals "assay-receipt.v1" "receipt" "collector" (isRight . WireReceipt.decode) (receiptFile "A")
   , agreesOnRefusals "warden-policy.v1" "policy" "act" (isRight . WirePolicy.decode) policyFile
+  , agreesOnRefusals "assaybot-continuation-policy.v1" "continuation_policy" "parties" (isRight . WireContinuation.decode) continuationFile
+
+  , testCase "The continuation policies in this repository conform, and the signals kept" $ do
+      card    <- readJson (schemaFile "assaybot-continuation-policy.v1")
+      signal' <- readJson (schemaFile "assaybot-signal.v1")
+      mapM_ (\file -> conforms file card =<< BS.readFile file)
+            (continuationFile : ".assay/continuation.json" : [ signalContinuation name True | (name, _, True, _) <- signalCases ])
+      mapM_ (\(name, _, _, _) -> do
+               let file = expectedFile ("signals/" ++ name ++ "/signal.json")
+               conforms file signal' =<< BS.readFile file)
+            signalCases
+
+  , testCase "Every ruling kept, under every continuation policy kept, with every set of comments kept: the signal conforms" $ do
+      signal'  <- readJson (schemaFile "assaybot-signal.v1")
+      cards    <- mapM BS.readFile (continuationFile : [ signalContinuation name True | (name, _, True, _) <- signalCases ])
+      comments <- mapM (\(name, _, _, _) -> BS.readFile (expectedFile ("signals/" ++ name ++ "/comments.json")))
+                       [ one | one@(_, _, _, True) <- signalCases ]
+      asked    <- mapM rulingDocuments rulingCases
+      sequence_
+        [ conforms ("ruling " ++ show ruling ++ ", card " ++ show number ++ ", comments " ++ show which) signal'
+            (LazyBytes.toStrict (WireSignal.encode (B.signalDocuments B.Documents
+              { continuation = card, comments = handed, subject = one.subject, reference = one.reference
+              , policy = one.policy, dossiers = one.dossiers })))
+        | (ruling, one) <- zip [0 :: Int ..] asked
+        , (number, card) <- zip [0 :: Int ..] (cards ++ ["{}"])
+        , (which, handed) <- zip [0 :: Int ..] (Nothing : Just "{}" : map Just comments) ]
 
   , testCase "The documents kept under expected conform" $ do
       dossier     <- readJson (schemaFile "assay-dossier.v1")
@@ -3175,4 +3945,5 @@ schemas = testGroup "The schemas describe what is read and written"
       , ("assay-receipt.v1", WireReceipt.version), ("assay-dossier.v1", WireDossier.version)
       , ("assay-selection.v1", WireSelection.version), ("assay-explanation.v1", WireExplanation.version)
       , ("warden-policy.v1", WirePolicy.version), ("warden-decision.v1", WireDecision.version)
-      , ("warden-brief.v1", WireBrief.version) ]
+      , ("warden-brief.v1", WireBrief.version)
+      , ("assaybot-continuation-policy.v1", WireContinuation.version), ("assaybot-signal.v1", WireSignal.version) ]

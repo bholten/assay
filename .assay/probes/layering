@@ -17,6 +17,19 @@
 #                               policy sees a case, and no dossier
 #   warden.core_outward_imports Warden.Core.* importing Warden.* outside it
 #
+# And the bot, which is downstream of both:
+#
+#   upstream.assaybot_imports      Assay.* or Warden.*, or either of
+#                                  their programs, importing Assaybot.*
+#   assaybot.core_wire_imports     Assaybot.Core.* importing aeson
+#   assaybot.core_io_imports       Assaybot.Core.* importing a module that does IO
+#   assaybot.core_upstream_imports Assaybot.Core.* importing anything of
+#                                  Assay's or the Warden's but Assay's
+#                                  digests: the part that applies a
+#                                  continuation policy sees a ruling's
+#                                  kind and its parties, and no decision
+#   assaybot.core_outward_imports  Assaybot.Core.* importing Assaybot.* outside it
+#
 # It reads import lines and nothing else, so it misses IO reached
 # through a module it does not list, and anything hidden behind CPP.
 #
@@ -34,7 +47,7 @@ subject=$1 out=$2
 kit=$(dirname "$0")/..
 report() { "$kit/report" layering "$subject" "$@" > "$out"; exit 0; }
 
-for dir in src/Assay/Core src/Warden/Core apps/assay apps test fixtures; do
+for dir in src/Assay/Core src/Warden/Core src/Assaybot/Core apps/assay apps/warden apps test fixtures; do
   [ -d "$dir" ] || report inconclusive \
     "there is no $dir here, so the sources are not where this probe reads them"
 done
@@ -56,6 +69,10 @@ everything=$(imports $(sources src apps test fixtures))
 assay=$(imports $(sources src/Assay apps/assay))
 # shellcheck disable=SC2046
 warden=$(imports /dev/null $(sources src/Warden/Core))
+# shellcheck disable=SC2046
+upstream=$(imports $(sources src/Assay src/Warden apps/assay apps/warden))
+# shellcheck disable=SC2046
+bot=$(imports /dev/null $(sources src/Assaybot/Core))
 
 io_modules='^(System\.|Control\.Concurrent|Control\.Exception|Data\.IORef|Debug\.Trace|Foreign|GHC\.IO|GHC\.Conc|Network)'
 
@@ -70,7 +87,13 @@ warden_io=$(echo "$warden" | count "$io_modules")
 warden_assay=$(echo "$warden" | grep -E '^Assay\.' | grep -cvE '^Assay\.Core\.Digest$' || true)
 warden_outward=$(echo "$warden" | grep -E '^Warden\.' | grep -cvE '^Warden\.Core\.' || true)
 
-modules=$(sources src/Assay/Core src/Warden/Core | wc -l | tr -d ' ')
+upstream_bot=$(echo "$upstream" | count '^Assaybot\.')
+bot_wire=$(echo "$bot" | count '^Data\.Aeson')
+bot_io=$(echo "$bot" | count "$io_modules")
+bot_upstream=$(echo "$bot" | grep -E '^(Assay|Warden)\.' | grep -cvE '^Assay\.Core\.Digest$' || true)
+bot_outward=$(echo "$bot" | grep -E '^Assaybot\.' | grep -cvE '^Assaybot\.Core\.' || true)
+
+modules=$(sources src/Assay/Core src/Warden/Core src/Assaybot/Core | wc -l | tr -d ' ')
 
 report satisfied \
   "read the imports of $modules core modules and of every source file" \
@@ -79,4 +102,8 @@ report satisfied \
   assay.warden_imports="$assay_warden" \
   warden.core_wire_imports="$warden_wire" warden.core_io_imports="$warden_io" \
   warden.core_assay_imports="$warden_assay" \
-  warden.core_outward_imports="$warden_outward"
+  warden.core_outward_imports="$warden_outward" \
+  upstream.assaybot_imports="$upstream_bot" \
+  assaybot.core_wire_imports="$bot_wire" assaybot.core_io_imports="$bot_io" \
+  assaybot.core_upstream_imports="$bot_upstream" \
+  assaybot.core_outward_imports="$bot_outward"
