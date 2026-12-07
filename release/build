@@ -1,7 +1,8 @@
 #!/bin/sh
-# Builds the two programs for a release: statically linked, from the
-# dependencies cabal.project.freeze names, with the test suite run on
-# the same build. Leaves `assay` and `warden`, stripped, in OUT.
+# Builds the three programs for a release: statically linked, from
+# the dependencies cabal.project.freeze names, with the test suite run
+# on the same build. Leaves `assay`, `warden` and `assaybot`, stripped,
+# in OUT.
 #
 #   build OUT
 #
@@ -15,7 +16,7 @@
 #
 # Nothing is kept from an earlier build: every dependency is fetched
 # from Hackage and compiled here. `release/package` then checks the
-# two programs and makes the archive, on any machine.
+# three programs and makes the archive, on any machine.
 set -eu
 
 out=$1
@@ -31,7 +32,7 @@ cabal build all $flags
 cabal test all $flags
 
 mkdir -p "$out"
-for program in assay warden; do
+for program in assay warden assaybot; do
   # shellcheck disable=SC2086
   cp "$(cabal list-bin "exe:$program" $flags)" "$out/$program"
   strip "$out/$program"

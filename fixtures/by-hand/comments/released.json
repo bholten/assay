@@ -1,0 +1,9 @@
+[ { "id": 201, "user": { "login": "ines" },
+    "body": "Strength matters more than weight on this wall.\n\n/assaybot approve @decision@",
+    "created_at": "2026-03-02T09:14:00Z", "updated_at": "2026-03-02T09:14:00Z" },
+  { "id": 202, "user": { "login": "Rosa" },
+    "body": "The long pitches can take it.\n/assaybot approve @decision@\n",
+    "created_at": "2026-03-02T09:45:00Z", "updated_at": "2026-03-02T09:45:00Z" },
+  { "id": 203, "user": { "login": "tomas" },
+    "body": "/assaybot approve @decision@",
+    "created_at": "2026-03-02T11:12:00Z", "updated_at": "2026-03-02T11:12:00Z" } ]

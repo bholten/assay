@@ -1,6 +1,6 @@
 { "policy": "warden-policy/v1",
   "act": "accept the change into main",
-  "standards": [ { "sha256": "dda9a06e7aa4d9f0eb72970bcda4c7d85d334c04e8a86ce5a5414c3a243b9e6b" } ],
+  "standards": [ { "sha256": "92d2c22e37702d57e279b81c8b0efd20f7758d1088ac278fc8349ad517ca720d" } ],
   "rows": [
     { "id": "rejected", "outcome": "forbid",
       "when": { "standing": ["rejected"] } },

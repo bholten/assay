@@ -1,4 +1,5 @@
-# Puts `assay` and `warden` from a release on the PATH.
+# Puts `assay` and `warden` from a release on the PATH, and `assaybot`
+# when the release holds it.
 #
 #   - uses: <owner>/<repository>/.github/actions/setup@<ref>
 #     with:
@@ -23,7 +24,7 @@
 # a `token` that can read it.
 
 name: Set up Assay and the Warden
-description: Puts assay and warden from a release on the PATH, after checking the archive against a SHA-256 the caller wrote down.
+description: Puts assay and warden (and assaybot, when the release holds it) from a release on the PATH, after checking the archive against a SHA-256 the caller wrote down.
 
 inputs:
   version:
@@ -41,7 +42,7 @@ inputs:
 
 outputs:
   directory:
-    description: The directory that holds the two programs. It is also put on the PATH.
+    description: The directory that holds the programs. It is also put on the PATH.
     value: ${{ steps.install.outputs.directory }}
 
 runs:

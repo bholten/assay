@@ -1,0 +1,13 @@
+{ "continuation_policy": "assaybot-continuation-policy/v1",
+  "rulings": {
+    "permitted":    { "then": "go_on" },
+    "forbidden":    { "then": "stop" },
+    "referred":     { "then": "hold" },
+    "out_of_scope": { "then": "hold", "for": ["the board"] },
+    "undetermined": { "then": "hold", "for": ["the board"] }
+  },
+  "parties": {
+    "the board":          ["ines", "tomas"],
+    "the head rigger":    ["rosa"],
+    "the stores officer": ["sam"]
+  } }

@@ -1,6 +1,7 @@
 #!/bin/sh
 # Checks a release archive against a SHA-256 its user wrote down, and
-# only then unpacks `assay` and `warden` from it into DIR.
+# only then unpacks `assay` and `warden` from it into DIR, and
+# `assaybot` if the release has it (0.1.0.0 does not).
 #
 #   install ARCHIVE SHA256 DIR
 #
@@ -43,5 +44,11 @@ for program in assay warden; do
   chmod 755 "$dir/$program"
 done
 
+if [ -f "$unpacked/$name/assaybot" ]; then
+  cp "$unpacked/$name/assaybot" "$dir/assaybot"
+  chmod 755 "$dir/assaybot"
+fi
+
 "$dir/assay" version
 "$dir/warden" version
+[ ! -x "$dir/assaybot" ] || "$dir/assaybot" version

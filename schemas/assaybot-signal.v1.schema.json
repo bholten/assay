@@ -1,0 +1,526 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "assaybot-signal/v1",
+  "description": "The bot's output: whether what the Warden ruled on may go on. It is a pure function of the continuation policy, the comments, the Warden's policy, the dossiers and the question. `decision` is the digest of the decision as `warden decide` writes it from the same documents, and is what an approval has to name. `then` is what the continuation policy says of the ruling, and `continuation` what that comes to once the approvals are read: `go_on`, `stop` or `hold`. `outcome` is `not_signalled` when no signal could be given, which is not a hold.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/signalled"
+    },
+    {
+      "$ref": "#/$defs/not_signalled"
+    }
+  ],
+  "$defs": {
+    "signalled": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "signal": {
+              "const": "assaybot-signal/v1"
+            },
+            "continuation_policy": {
+              "$ref": "#/$defs/document"
+            },
+            "policy": {
+              "$ref": "#/$defs/document"
+            },
+            "subject": {
+              "type": "string"
+            },
+            "reference": {
+              "type": "string"
+            },
+            "dossiers": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/document"
+              }
+            },
+            "comments": {
+              "$ref": "#/$defs/document"
+            },
+            "decision": {
+              "$ref": "#/$defs/document"
+            },
+            "outcome": {
+              "const": "signalled"
+            },
+            "ruling": {
+              "enum": [
+                "permitted",
+                "forbidden",
+                "referred",
+                "out_of_scope",
+                "undetermined"
+              ]
+            },
+            "then": {
+              "const": "go_on"
+            },
+            "continuation": {
+              "const": "go_on"
+            },
+            "commands": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/command"
+              }
+            }
+          },
+          "required": [
+            "signal",
+            "outcome",
+            "continuation_policy",
+            "policy",
+            "subject",
+            "dossiers",
+            "decision",
+            "ruling",
+            "then",
+            "continuation",
+            "commands"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "signal": {
+              "const": "assaybot-signal/v1"
+            },
+            "continuation_policy": {
+              "$ref": "#/$defs/document"
+            },
+            "policy": {
+              "$ref": "#/$defs/document"
+            },
+            "subject": {
+              "type": "string"
+            },
+            "reference": {
+              "type": "string"
+            },
+            "dossiers": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/document"
+              }
+            },
+            "comments": {
+              "$ref": "#/$defs/document"
+            },
+            "decision": {
+              "$ref": "#/$defs/document"
+            },
+            "outcome": {
+              "const": "signalled"
+            },
+            "ruling": {
+              "enum": [
+                "permitted",
+                "forbidden",
+                "referred",
+                "out_of_scope",
+                "undetermined"
+              ]
+            },
+            "then": {
+              "const": "stop"
+            },
+            "continuation": {
+              "const": "stop"
+            },
+            "commands": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/command"
+              }
+            }
+          },
+          "required": [
+            "signal",
+            "outcome",
+            "continuation_policy",
+            "policy",
+            "subject",
+            "dossiers",
+            "decision",
+            "ruling",
+            "then",
+            "continuation",
+            "commands"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "signal": {
+              "const": "assaybot-signal/v1"
+            },
+            "continuation_policy": {
+              "$ref": "#/$defs/document"
+            },
+            "policy": {
+              "$ref": "#/$defs/document"
+            },
+            "subject": {
+              "type": "string"
+            },
+            "reference": {
+              "type": "string"
+            },
+            "dossiers": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/document"
+              }
+            },
+            "comments": {
+              "$ref": "#/$defs/document"
+            },
+            "decision": {
+              "$ref": "#/$defs/document"
+            },
+            "outcome": {
+              "const": "signalled"
+            },
+            "ruling": {
+              "enum": [
+                "permitted",
+                "forbidden",
+                "referred",
+                "out_of_scope",
+                "undetermined"
+              ]
+            },
+            "then": {
+              "const": "hold"
+            },
+            "continuation": {
+              "enum": [
+                "hold",
+                "go_on"
+              ],
+              "description": "`go_on` when every party in `held_for` has someone in `approved_by`."
+            },
+            "held_for": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/held"
+              },
+              "minItems": 1
+            },
+            "commands": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/command"
+              }
+            }
+          },
+          "required": [
+            "signal",
+            "outcome",
+            "continuation_policy",
+            "policy",
+            "subject",
+            "dossiers",
+            "decision",
+            "ruling",
+            "then",
+            "continuation",
+            "held_for",
+            "commands"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "not_signalled": {
+      "type": "object",
+      "properties": {
+        "signal": {
+          "const": "assaybot-signal/v1"
+        },
+        "continuation_policy": {
+          "$ref": "#/$defs/document"
+        },
+        "policy": {
+          "$ref": "#/$defs/document"
+        },
+        "subject": {
+          "type": "string"
+        },
+        "reference": {
+          "type": "string"
+        },
+        "dossiers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/document"
+          }
+        },
+        "comments": {
+          "$ref": "#/$defs/document"
+        },
+        "decision": {
+          "$ref": "#/$defs/document"
+        },
+        "outcome": {
+          "const": "not_signalled"
+        },
+        "obstacles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/obstacle"
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "signal",
+        "outcome",
+        "continuation_policy",
+        "policy",
+        "subject",
+        "dossiers",
+        "decision",
+        "obstacles"
+      ],
+      "additionalProperties": false
+    },
+    "document": {
+      "type": "object",
+      "properties": {
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-fA-F]{64}$",
+          "description": "The SHA-256 of a document's bytes, in hexadecimal."
+        }
+      },
+      "required": [
+        "sha256"
+      ],
+      "additionalProperties": false
+    },
+    "held": {
+      "type": "object",
+      "properties": {
+        "party": {
+          "type": "string"
+        },
+        "why": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "referred",
+              "possibly_referred",
+              "named"
+            ]
+          },
+          "minItems": 1,
+          "description": "How the party came to be named: the decision refers the subject to it, a refer row naming it is open, or the continuation policy names it for this ruling."
+        },
+        "answerers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Those the continuation policy lists for the party. Empty when it lists nobody: the party cannot be answered for."
+        },
+        "approved_by": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Those of the answerers who approved this decision. Empty while the party is waited on."
+        }
+      },
+      "required": [
+        "party",
+        "why",
+        "answerers",
+        "approved_by"
+      ],
+      "additionalProperties": false
+    },
+    "command": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "comment": {
+              "type": "integer",
+              "description": "GitHub's id for the comment."
+            },
+            "by": {
+              "type": "string"
+            },
+            "approves": {
+              "$ref": "#/$defs/document"
+            },
+            "counted_for": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1,
+              "description": "The parties its author answered for."
+            }
+          },
+          "required": [
+            "comment",
+            "by",
+            "approves",
+            "counted_for"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "comment": {
+              "type": "integer",
+              "description": "GitHub's id for the comment."
+            },
+            "by": {
+              "type": "string"
+            },
+            "approves": {
+              "$ref": "#/$defs/document"
+            },
+            "set_aside": {
+              "enum": [
+                "edited",
+                "not_a_command",
+                "unattributed",
+                "for_another_decision",
+                "nothing_to_release",
+                "for_no_party"
+              ]
+            }
+          },
+          "required": [
+            "comment",
+            "set_aside"
+          ],
+          "additionalProperties": false
+        }
+      ],
+      "description": "One line addressed to the bot. `by` is left out when GitHub names no author, and `approves` when the line was not understood."
+    },
+    "obstacle": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "obstacle": {
+              "enum": [
+                "continuation_policy_unreadable",
+                "comments_unreadable"
+              ]
+            },
+            "detail": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "obstacle",
+            "detail"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "obstacle": {
+              "const": "continuation_policy_refused"
+            },
+            "problems": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/problem"
+              },
+              "minItems": 1
+            }
+          },
+          "required": [
+            "obstacle",
+            "problems"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "obstacle": {
+              "const": "no_decision"
+            }
+          },
+          "required": [
+            "obstacle"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "problem": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "problem": {
+              "const": "hold_for_nobody"
+            },
+            "ruling": {
+              "enum": [
+                "permitted",
+                "forbidden",
+                "referred",
+                "out_of_scope",
+                "undetermined"
+              ]
+            }
+          },
+          "required": [
+            "problem",
+            "ruling"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "problem": {
+              "const": "unnamed_party"
+            }
+          },
+          "required": [
+            "problem"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "problem": {
+              "enum": [
+                "nobody_answers_for",
+                "unnamed_answerer"
+              ]
+            },
+            "party": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "problem",
+            "party"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

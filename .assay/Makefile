@@ -9,6 +9,8 @@
 #   make -f .assay/Makefile explain     the same, with reasons
 #   make -f .assay/Makefile decision    rule on it under policy.json
 #   make -f .assay/Makefile brief       the same, with what to look at
+#   make -f .assay/Makefile signal      say whether it may go on, under
+#                                       continuation.json (see below)
 #   make -f .assay/Makefile markdown    the ruling, the brief and the
 #                                       evidence as a page for a person:
 #                                       ... markdown >> "$$GITHUB_STEP_SUMMARY"
@@ -64,6 +66,14 @@
 # that edits the policy is judged by that too, and nothing shows it:
 # when that matters, pass POLICY=/a/copy/the/change/cannot/edit.
 #
+# ASSAYBOT is the program that says whether what was ruled on may go
+# on, on the same terms again. It reaches nothing either: `signal`
+# prints go_on, stop or hold, and who a hold is for. CONTINUATION is
+# the continuation policy, read from the working tree like the
+# policy, and to be passed in the same way when the change edits it.
+# COMMENTS names a file holding GitHub's list of the pull request's
+# comments, where a hold is answered; left out, nobody has answered.
+#
 # Whoever runs this is the collector. The receipt says the reports
 # came from the probe scripts on that party's word alone.
 #
@@ -82,6 +92,7 @@
 
 ASSAY     ?= assay
 WARDEN    ?= warden
+ASSAYBOT  ?= assaybot
 COLLECTOR ?= make:local
 BASE      ?= main
 
@@ -98,7 +109,7 @@ ifeq ($(strip $(BENCH)),)
 $(error BENCH is empty; it must name a directory outside this repository)
 endif
 
-.PHONY: dossier selection explain decision brief markdown retry probe worklist pin clean FORCE
+.PHONY: dossier selection explain decision brief signal markdown retry probe worklist pin clean FORCE
 dossier:
 
 # Both files are this working tree's: pinning is an edit to the
@@ -160,7 +171,7 @@ endif
 
 # What the subject is set beside. Only the goals that compare ask,
 # and `worklist`, which lists what comparing would take.
-ifneq ($(filter selection explain decision brief markdown worklist,$(MAKECMDGOALS)),)
+ifneq ($(filter selection explain decision brief signal markdown worklist,$(MAKECMDGOALS)),)
 ifeq ($(origin AGAINST),undefined)
 AGAINST := $(shell cd $(ROOT) && .assay/reference $(SUBJECT) $(BASE))
 else
@@ -172,6 +183,7 @@ endif
 
 COHORT    := $(RUN)/dossier.json $(AGAINST:%=$(RUNS)/%/$(KIT)/dossier.json)
 POLICY    ?= $(HERE)/policy.json
+CONTINUATION ?= $(HERE)/continuation.json
 REFERENCE := $(firstword $(AGAINST))
 QUESTION  := --policy $(POLICY) --subject $(SUBJECT) $(if $(REFERENCE),--against $(REFERENCE))
 
@@ -193,6 +205,15 @@ brief: $(COHORT)
 	@command -v $(WARDEN) > /dev/null \
 	  || { echo "assay: cannot find '$(WARDEN)'; install one you trust, or pass WARDEN=/path/to/warden" >&2; exit 2; }
 	@$(WARDEN) brief $(QUESTION) $(COHORT) | jq .
+
+# The decision is made again by the bot, from the same policy and
+# dossiers, and is named in the signal by its digest: the digest an
+# approval has to name.
+signal: $(COHORT)
+	@command -v $(ASSAYBOT) > /dev/null \
+	  || { echo "assay: cannot find '$(ASSAYBOT)'; install one you trust, or pass ASSAYBOT=/path/to/assaybot" >&2; exit 2; }
+	@$(ASSAYBOT) signal --continuation $(CONTINUATION) $(QUESTION) \
+	    $(if $(COMMENTS),--comments $(COMMENTS)) $(COHORT) | jq .
 
 # The brief again, and beside it every dossier in the cohort and the
 # reports each was made from, for markdown.jq to lay out.
