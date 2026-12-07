@@ -34,3 +34,7 @@ A release is tagged `v` and the version below, and is built by
   `assay-selection/v1`, `assay-explanation/v1`, `warden-policy/v1`,
   `warden-decision/v1` and `warden-brief/v1`, each with a schema in
   `schemas/`.
+
+## 0.1.0.1 -- 2026-12-05
+
+* First release: `assaybot`
