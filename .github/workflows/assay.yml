@@ -161,8 +161,8 @@ jobs:
       # The programs that assess and rule: a release, and the SHA-256
       # of its archive as SHA256SUMS on that release gave it. Change
       # the two together.
-      version: 0.1.0.0
-      sha256: 0433cc9bda6a1be0ebbbce43e9f505902a529dd4db8040b8c6eadf59786a6903
+      version: 0.1.0.1
+      sha256: b192639c6a32421c795de065b9064f20c065408206f735f4b077d33fdf9b9b5e
       # All assess.yml knows of the collector. The programs, the
       # policy, the subject, the base and the collector's name reach
       # make through the environment.
