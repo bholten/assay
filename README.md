@@ -224,7 +224,7 @@ assaybot signal --continuation continuation.json --policy policy.json \
 ```
 
 `assaybot signal` takes what `warden decide` takes and makes the decision again, so a signal never rests on a decision file that was edited or has gone stale. The **signal** says `go_on`, `stop` or `hold`, who a hold is for and who has answered, and what each command in the comments came to: counted, or set aside and why.
-
+ 
 Assaybot is specific to GitHub in one respect, the comments it reads. It reaches nothing: it sets no status and blocks no merge. A workflow that fetches the comments and turns the signal into a commit status is the other half of a gate, and is not built yet.
 
 **Exit status is about Assaybot, not about the subject**: 0 when a signal was given, whatever it says; 1 when none was; 2 for wrong usage or an unreadable file. No signal is not a hold, and nothing should go on because of it.
