@@ -1,0 +1,74 @@
+#!/bin/sh
+# Takes reports about a subject that another run already made, so
+# that the probes need not be asked again.
+#
+#   take FROM RUNS SUBJECT KIT PROBE...
+#
+# FROM is another run's runs directory (what a run on the accepted
+# branch kept, say), laid out as RUNS is: <subject>/<kit>/reports/.
+# ENVIRONMENT, in the environment, names where this run's probes
+# run: the machine's image and the toolchain, as whoever runs this
+# chooses to name them.
+#
+# A report is taken only when all of this holds, and is otherwise
+# passed over, which leaves its probe owed and asked here:
+#
+#   - no report of that probe about SUBJECT is here already
+#   - it was made with this KIT: the directory's name says so, and a
+#     run that used another kit has no such directory
+#   - the probe answered (satisfied, violated, not_applicable). One
+#     that said nothing about the subject is to be asked again, as
+#     `retry` would ask it
+#   - it was made in an environment of this name: FROM says so in
+#     made-in/<probe>, which the Makefile writes beside a report
+#
+# The last is what makes a report from another day comparable with
+# one made today: an axis measured by another compiler is not the
+# same measurement. A report that does not say where it was made is
+# passed over.
+#
+# Nothing here reads more of a report than its claim, and nothing is
+# chosen between: a probe gets the one report FROM has, or is asked.
+# Whether FROM is to be believed is for whoever fetched it.
+#
+# Prints a line for each probe: taken, or passed over and why.
+set -eu
+
+from=$1 runs=$2 subject=$3 kit=$4
+shift 4
+
+[ -n "${ENVIRONMENT:-}" ] || {
+  echo "assay: say where this run's probes run (ENVIRONMENT=<name>): a report made elsewhere is taken only from an environment of the same name" >&2
+  exit 2
+}
+[ -d "$from" ] || { echo "assay: no directory $from to take reports from" >&2; exit 2; }
+
+theirs=$from/$subject/$kit
+ours=$runs/$subject/$kit
+
+for probe in "$@"; do
+  if [ -e "$ours/reports/$probe.json" ]; then
+    echo "$probe about $subject: here already"
+    continue
+  fi
+  report=$theirs/reports/$probe.json
+  made=$theirs/made-in/$probe
+  if [ ! -d "$theirs" ]; then
+    echo "$probe about $subject: passed over, nothing was made there with this kit"
+  elif [ ! -f "$report" ] || [ -L "$report" ]; then
+    echo "$probe about $subject: passed over, no report of it there"
+  elif ! claim=$(jq -r '.claim // empty' "$report" 2> /dev/null) \
+      || ! echo "$claim" | grep -Eqx 'satisfied|violated|not_applicable'; then
+    echo "$probe about $subject: passed over, the probe had not answered"
+  elif [ ! -f "$made" ] || [ -L "$made" ]; then
+    echo "$probe about $subject: passed over, it does not say where it was made"
+  elif [ "$(cat "$made")" != "$ENVIRONMENT" ]; then
+    echo "$probe about $subject: passed over, it was made in another environment"
+  else
+    mkdir -p "$ours/reports" "$ours/made-in"
+    cp "$report" "$ours/reports/$probe.json.tmp"
+    cp "$made" "$ours/made-in/$probe"
+    mv "$ours/reports/$probe.json.tmp" "$ours/reports/$probe.json"
+    echo "$probe about $subject: taken"
+  fi
+done

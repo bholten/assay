@@ -1,0 +1,20 @@
+# Who must review a change to what this repository is assessed with
+# and by. GitHub reads this file from the base of a pull request and
+# never from the change, so a change that loosens it is still held to
+# the copy it found.
+#
+# It only asks for a review until a ruleset on the branch requires
+# the owners' review. With that, a change that leaves these paths
+# alone was assessed with instruments already accepted, and one that
+# edits them waits for an owner.
+#
+# The last line that matches a path is the one that counts, so keep
+# these last if other lines are ever added.
+
+# The standard, the policy, the continuation policy, the probes and
+# the collector.
+/.assay/   @bholten
+
+# The workflows that run the probes and set the status, the step that
+# fetches the programs, and this file.
+/.github/  @bholten
