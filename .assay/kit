@@ -29,6 +29,15 @@ for part in standard.json report probes; do
 done
 name=$(echo "$parts" | git hash-object --stdin)
 
+# A probe's name is the subject's to choose, and the Makefile writes
+# it into command lines. So it is a plain word, or there is no kit.
+# (git quotes a name that is anything stranger, and the quote fails
+# this too.)
+odd=$(git ls-tree --name-only "$tree:.assay/probes" \
+  | grep -Evx '[A-Za-z0-9][A-Za-z0-9._-]*' || true)
+[ -z "$odd" ] \
+  || { echo "assay: $subject has a probe whose name is not a plain word, so no kit" >&2; exit 1; }
+
 if [ ! -d "$dir/$name" ]; then
   mkdir -p "$dir"
   copy=$(mktemp -d "$dir/copy.XXXXXX")

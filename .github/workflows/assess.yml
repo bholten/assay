@@ -113,7 +113,7 @@ jobs:
       # .github/actions/setup changes.
       - name: Take assay and warden from the release
         id: tools
-        uses: bholten/assay/.github/actions/setup@319aea2ca4dbb935b5326c94e559f40e6753c6e5
+        uses: bholten/assay/.github/actions/setup@e1e44f28b4f24fb36da6b616cd1fb8f75b3504db
         with:
           version: ${{ inputs.version }}
           sha256: ${{ inputs.sha256 }}

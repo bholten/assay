@@ -329,8 +329,11 @@ worklist:
 	    --arg against '$(strip $(AGAINST))' --arg probes '$(strip $(PROBES))'
 
 # The receipt binds each report, by the digest of its bytes, to the
-# probe it is for.
+# probe it is for. A subject nothing was gathered about still gets
+# one, with a note for every probe, and so has to be given somewhere
+# to put it.
 $(RUN)/receipt.json: $(REPORTS) $(if $(GATHERED),FORCE)
+	@mkdir -p $(@D)
 	@set --; \
 	for probe in $(PROBES); do \
 	  report=$(RUN)/reports/$$probe.json; \
