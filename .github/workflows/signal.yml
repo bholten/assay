@@ -1,0 +1,394 @@
+# Says whether a pull request may go on, for any repository to call,
+# and sets a commit status that says so. It asks `assaybot` for a
+# signal, under a continuation policy, from the evidence a run of the
+# caller's assessing workflow kept and the comments on the pull
+# request. Like assess.yml it knows nothing of the caller's collector
+# but one command, which the caller writes. What this file fixes is
+# what that command is given to work with, and what is done with its
+# answer.
+#
+#   the question     the pull request's head and base as GitHub gives
+#                    them now, and the newest finished run of the
+#                    assessing workflow for that head
+#   the programs     `assay`, `warden` and `assaybot` from a release,
+#                    checked against a SHA-256 the caller writes down
+#   the two policies read from the base, which the change cannot edit
+#   the evidence     the artifact that run kept, laid in one directory
+#   the comments     fetched here from GitHub, and cut down to the
+#                    ones that mention the bot and the fields it reads
+#   the checkout     the base's, with the head's commit fetched: the
+#                    command is the base's collector, and no file of
+#                    the change's is run
+#
+# Then it runs the caller's `command` there, and what that prints is
+# the signal (`assaybot-signal/v1`). The command finds in its
+# environment:
+#
+#   ASSAY, WARDEN, ASSAYBOT   the programs (also on the PATH)
+#   POLICY, CONTINUATION      the base's copies, as files
+#   COMMENTS                  the comments, as a file
+#   SUBJECT, BASE             the head and base commits
+#   COLLECTOR                 github-actions:<repository>
+#
+# It should run no probe. This repository's is
+#
+#   make -f .assay/Makefile signal GATHERED=yes
+#
+# The status is set on the head commit, under the name `context`:
+#
+#   go_on   success        hold        pending
+#   stop    failure        no signal   error
+#
+# That is a reading of the signal and not of the ruling: what each
+# ruling does to the work was written by somebody, in the continuation
+# policy. The status links to this run, whose summary says who a hold
+# is for and prints the line that answers it.
+#
+# This must be called from a workflow that GitHub runs from the
+# default branch whatever the pull request holds: `workflow_run`,
+# `issue_comment`, `workflow_dispatch`. Never from `pull_request`,
+# where the change's own copy of the caller would run, and never from
+# `pull_request_target` with a checkout of the change.
+#
+#   signal:
+#     uses: <owner>/<repository>/.github/workflows/signal.yml@<ref>
+#     permissions:
+#       contents: read
+#       actions: read
+#       pull-requests: read
+#       statuses: write
+#     with:
+#       number: <the pull request>
+#       assessment: assay.yml
+#       version: 0.1.0.1
+#       sha256: <the SHA-256 of that release's archive>
+#       command: <what prints the signal>
+#
+# Three jobs, so that the token that can write a status is in a job
+# that reads nothing of the change's. The job that reads the evidence
+# and the comments can write nothing, and hands on two words: what the
+# signal comes to, and a line that describes it.
+#
+# What this does not do. The evidence is the change's own word: its
+# probes wrote the reports, in a run of its own copy of the assessing
+# workflow. So this stops an honest mistake, and not a change that
+# sets out to mislead. And a status is only a name: anybody who can
+# push a branch to the repository can set one of the same name from a
+# workflow of their own. Requiring it in a ruleset is as strong as
+# that.
+
+name: Signal
+
+on:
+  workflow_call:
+    inputs:
+      number:
+        description: The pull request asked about. Left empty, the open pull request whose head is `head`.
+        default: ''
+        type: string
+      head:
+        description: A head commit to find the pull request by, when `number` is empty. It is not otherwise used, the pull request's own head is.
+        default: ''
+        type: string
+      assessment:
+        description: The file name of the workflow that assessed the pull request and kept the evidence (assay.yml).
+        required: true
+        type: string
+      version:
+        description: The release of assay, warden and assaybot to use, without the tag's v (0.1.0.1 is the first that holds assaybot).
+        required: true
+        type: string
+      sha256:
+        description: The SHA-256 of that release's archive, written down by the caller.
+        required: true
+        type: string
+      command:
+        description: What prints the signal. Run by sh in a checkout of the base, with ASSAY, WARDEN, ASSAYBOT, POLICY, CONTINUATION, COMMENTS, SUBJECT, BASE and COLLECTOR in its environment.
+        required: true
+        type: string
+      policy:
+        description: The policy's path in the repository. It is read as it stands in the base.
+        default: .assay/policy.json
+        type: string
+      continuation:
+        description: The continuation policy's path in the repository. It is read as it stands in the base.
+        default: .assay/continuation.json
+        type: string
+      runs:
+        description: The directory the evidence is laid in.
+        default: .assay/runs
+        type: string
+      evidence:
+        description: The name of the artifact the assessing workflow kept.
+        default: assay-runs
+        type: string
+      context:
+        description: The name of the commit status.
+        default: assaybot
+        type: string
+
+permissions: {}
+
+jobs:
+  question:
+    name: Find what is asked about
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      pull-requests: read
+    outputs:
+      number: ${{ steps.find.outputs.number }}
+      subject: ${{ steps.find.outputs.subject }}
+      base: ${{ steps.find.outputs.base }}
+      run: ${{ steps.find.outputs.run }}
+    steps:
+      # The head is the pull request's as it stands now, whatever
+      # started this. A run that finished for an older head finds no
+      # run for the new one, and nothing is asked until there is one.
+      # A run that was cancelled kept no evidence, and is passed over.
+      - name: Find the pull request, and the run that assessed its head
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          NUMBER: ${{ inputs.number }}
+          HEAD: ${{ inputs.head }}
+          ASSESSMENT: ${{ inputs.assessment }}
+        run: |
+          number=$NUMBER
+          if [ -z "$number" ] && [ -n "$HEAD" ]; then
+            gh api --paginate "repos/$REPOSITORY/pulls?state=open&per_page=100" > "$RUNNER_TEMP/pulls.json"
+            number=$(jq -r -s --arg head "$HEAD" \
+              '[.[][] | select(.head.sha == $head) | .number] | first // empty' "$RUNNER_TEMP/pulls.json")
+          fi
+          if [ -z "$number" ]; then
+            echo "::notice::no open pull request has that head, so nothing is asked"
+            exit 0
+          fi
+          echo "$number" | grep -Eqx '[0-9]+' \
+            || { echo "::error::that is not the number of a pull request"; exit 1; }
+
+          gh api "repos/$REPOSITORY/pulls/$number" > "$RUNNER_TEMP/pull.json"
+          subject=$(jq -r '.head.sha' "$RUNNER_TEMP/pull.json")
+          base=$(jq -r '.base.sha' "$RUNNER_TEMP/pull.json")
+          for commit in "$subject" "$base"; do
+            echo "$commit" | grep -Eqx '[0-9a-f]{40}' \
+              || { echo "::error::GitHub named no commit for the pull request's head or base"; exit 1; }
+          done
+
+          gh api "repos/$REPOSITORY/actions/workflows/$ASSESSMENT/runs?head_sha=$subject&event=pull_request&status=completed&per_page=20" \
+            > "$RUNNER_TEMP/runs.json"
+          run=$(jq -r '[.workflow_runs[] | select(.conclusion != "cancelled") | .id] | first // empty' \
+            "$RUNNER_TEMP/runs.json")
+          [ -n "$run" ] \
+            || echo "::notice::no run of $ASSESSMENT has finished for $subject yet, so nothing is asked"
+
+          {
+            echo "number=$number"
+            echo "subject=$subject"
+            echo "base=$base"
+            echo "run=$run"
+          } >> "$GITHUB_OUTPUT"
+
+  # This job reads what the change wrote: its commit, its standard,
+  # the reports its probes left. It runs none of it, and its token can
+  # write nothing.
+  signal:
+    name: Ask whether it may go on
+    needs: question
+    if: ${{ needs.question.outputs.run != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      continuation: ${{ steps.signal.outputs.continuation }}
+      description: ${{ steps.signal.outputs.description }}
+    env:
+      NUMBER: ${{ needs.question.outputs.number }}
+      SUBJECT: ${{ needs.question.outputs.subject }}
+      BASE: ${{ needs.question.outputs.base }}
+    steps:
+      - name: Check out the base, with its history
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.question.outputs.base }}
+          fetch-depth: 0
+
+      # As objects only: nothing of it is checked out.
+      - name: Fetch the head's commit
+        run: |
+          git fetch --no-tags origin "$SUBJECT"
+          git cat-file -e "$SUBJECT^{commit}"
+
+      # Named by commit, as in assess.yml. Change it when
+      # .github/actions/setup changes.
+      - name: Take assay, warden and assaybot from the release
+        id: tools
+        uses: bholten/assay/.github/actions/setup@e1e44f28b4f24fb36da6b616cd1fb8f75b3504db
+        with:
+          version: ${{ inputs.version }}
+          sha256: ${{ inputs.sha256 }}
+
+      - name: Take the base's policy and continuation policy
+        env:
+          POLICY_PATH: ${{ inputs.policy }}
+          CONTINUATION_PATH: ${{ inputs.continuation }}
+        run: |
+          git show "$BASE:$POLICY_PATH" > "$RUNNER_TEMP/policy.json" \
+            || { echo "::error::$BASE has no $POLICY_PATH to rule under"; exit 1; }
+          git show "$BASE:$CONTINUATION_PATH" > "$RUNNER_TEMP/continuation.json" \
+            || { echo "::error::$BASE has no $CONTINUATION_PATH to go on under"; exit 1; }
+
+      - name: Take the evidence the assessment kept
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.evidence }}
+          path: ${{ inputs.runs }}
+          run-id: ${{ needs.question.outputs.run }}
+          github-token: ${{ github.token }}
+
+      # Every comment that mentions the bot, with the five fields the
+      # bot reads. Which lines are addressed to it is the bot's to say.
+      - name: Take the comments on the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          gh api --paginate "repos/$REPOSITORY/issues/$NUMBER/comments?per_page=100" \
+            > "$RUNNER_TEMP/pages.json"
+          jq -s '[ .[][]
+                   | select(.body // "" | contains("/assaybot"))
+                   | { id, user: { login: .user.login }, body, created_at, updated_at } ]' \
+            "$RUNNER_TEMP/pages.json" > "$RUNNER_TEMP/comments.json"
+
+      - name: Ask the caller's command for the signal
+        id: signal
+        env:
+          COMMAND: ${{ inputs.command }}
+          ASSAY: ${{ steps.tools.outputs.directory }}/assay
+          WARDEN: ${{ steps.tools.outputs.directory }}/warden
+          ASSAYBOT: ${{ steps.tools.outputs.directory }}/assaybot
+          POLICY: ${{ runner.temp }}/policy.json
+          CONTINUATION: ${{ runner.temp }}/continuation.json
+          COMMENTS: ${{ runner.temp }}/comments.json
+          COLLECTOR: github-actions:${{ github.repository }}
+        run: |
+          test -x "$ASSAYBOT" \
+            || { echo "::error::that release holds no assaybot"; exit 1; }
+          signal=$RUNNER_TEMP/signal.json
+          sh -c "$COMMAND" > "$signal"
+          jq -e '.signal == "assaybot-signal/v1"' "$signal" > /dev/null \
+            || { echo "::error::the command printed no signal"; exit 1; }
+
+          # What it comes to, and one line about it for the status.
+          jq -r '
+            def parties: map(.party) | join(", ");
+            ( if .outcome != "signalled" then
+                "no signal: " + ([.obstacles[]?.obstacle] | join(", ") | gsub("_"; " "))
+              elif .continuation == "go_on" and .then == "hold" then
+                "\(.ruling), and released: answered for \(.held_for | parties)"
+              elif .continuation == "go_on" then "\(.ruling), and may go on"
+              elif .continuation == "stop" then "\(.ruling), and stopped"
+              else
+                "\(.ruling), and held for \([.held_for[] | select(.approved_by == [])] | parties)"
+              end
+            ) as $line
+            | "continuation=\(if .outcome == "signalled" then .continuation else "" end)",
+              "description=\($line | gsub("_"; " ") | gsub("[[:cntrl:]]"; " ") | .[:140])"
+          ' "$signal" >> "$GITHUB_OUTPUT"
+
+          # The same for a person, with the line that answers a hold.
+          jq -r '
+            def words: gsub("_"; " ");
+            def cell: tostring | gsub("[[:cntrl:]]"; " ") | gsub("\\|"; "\\|");
+            def people: if length == 0 then "nobody" else map("`\(.)`" | cell) | join(", ") end;
+            if .outcome != "signalled" then
+              "### No signal",
+              "",
+              "No signal was given about `\(.subject)`, so nothing says it may go on.",
+              "",
+              ( .obstacles[]
+                | "- \(.obstacle | words)\(if .detail then ": " + .detail else "" end)"
+                  + ( [ .problems[]?
+                        | (.problem | words) + (del(.problem) | [.[] | tostring] | if length > 0 then " (" + join(", ") + ")" else "" end) ]
+                      | if length > 0 then ": " + join("; ") else "" end ) )
+            else
+              "### \(.continuation | words | ascii_upcase)",
+              "",
+              "The Warden ruled **\(.ruling | words)** on `\(.subject)`"
+                + (if .reference then ", beside `\(.reference)`" else "" end)
+                + ". For that ruling the continuation policy says **\(.then | words)**"
+                + (if .then != .continuation
+                   then ", and every party it was held for has been answered for: **\(.continuation | words)**."
+                   else "." end),
+              ( select(.held_for)
+                | "",
+                  "| Held for | How it was named | May answer | Has answered |",
+                  "|---|---|---|---|",
+                  ( .held_for[]
+                    | "| \(.party | cell) | \(.why | map(words) | join(", ")) | \(.answerers | people) | \(.approved_by | people) |" ) ),
+              ( select(.continuation == "hold")
+                | "",
+                  "To answer for a party, comment on the pull request with this on a line of its own. It approves this decision and no other.",
+                  "",
+                  "```",
+                  "/assaybot approve \(.decision.sha256)",
+                  "```" ),
+              ( select(.commands | length > 0)
+                | "",
+                  "| Comment | By | What it came to |",
+                  "|---|---|---|",
+                  ( .commands[]
+                    | "| \(.comment) | \(if .by then "`\(.by)`" | cell else "nobody GitHub names" end) | "
+                      + (if .counted_for then "counted for \(.counted_for | map(cell) | join(", "))"
+                         else "set aside: \(.set_aside | words)" end)
+                      + " |" ) )
+            end,
+            "",
+            "<sub>decision <code>\(.decision.sha256? // "none")</code> · policy <code>\(.policy.sha256? // "unread")</code> · continuation policy <code>\(.continuation_policy.sha256? // "unread")</code></sub>"
+          ' "$signal" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the signal, and the comments it was given
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: assaybot-signal
+          path: |
+            ${{ runner.temp }}/signal.json
+            ${{ runner.temp }}/comments.json
+          if-no-files-found: ignore
+
+  # The one job that can write, and it is handed two words. It checks
+  # nothing out and reads no file.
+  status:
+    name: Set the status
+    needs: [question, signal]
+    if: ${{ !cancelled() && needs.question.outputs.run != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+      - name: Say what the signal came to, on the head commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          SUBJECT: ${{ needs.question.outputs.subject }}
+          CONTEXT: ${{ inputs.context }}
+          CONTINUATION: ${{ needs.signal.outputs.continuation }}
+          DESCRIPTION: ${{ needs.signal.outputs.description }}
+        run: |
+          case $CONTINUATION in
+            go_on) state=success ;;
+            hold)  state=pending ;;
+            stop)  state=failure ;;
+            *)     state=error; DESCRIPTION=${DESCRIPTION:-no signal could be given} ;;
+          esac
+          gh api "repos/$REPOSITORY/statuses/$SUBJECT" \
+            -f state="$state" -f context="$CONTEXT" -f description="$DESCRIPTION" \
+            -f target_url="$GITHUB_SERVER_URL/$REPOSITORY/actions/runs/$GITHUB_RUN_ID" > /dev/null
+          echo "$CONTEXT: $state ($DESCRIPTION)"

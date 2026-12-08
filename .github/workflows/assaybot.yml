@@ -1,0 +1,77 @@
+# Says whether a pull request may go on, and sets the `assaybot`
+# status on its head commit. All of the work is signal.yml, which any
+# repository can call. This file says when it is asked and with what.
+#
+# When:
+#
+#   the Assay workflow finishes for a pull request   there is evidence
+#   a comment that mentions /assaybot is written,    somebody may have
+#     edited or deleted on a pull request            answered a hold,
+#                                                    or taken it back
+#   by hand, for a pull request's number             to ask again
+#
+# GitHub runs all three from the default branch's copy of this file,
+# whatever the pull request holds, and so with the default branch's
+# signal.yml. That is why the token here may write a status, and why
+# a change to either file does nothing until it is merged. Do not add
+# `pull_request` to the triggers.
+#
+# The policy and the continuation policy are the base's. The programs
+# are a release, pinned as in assay.yml: change the two lines there
+# and here together.
+#
+# Nothing requires the status until a ruleset on the branch does.
+# What requiring it would and would not establish is at the top of
+# signal.yml.
+
+name: Assaybot
+
+on:
+  workflow_run:
+    workflows: [Assay]
+    types: [completed]
+  issue_comment:
+    types: [created, edited, deleted]
+  workflow_dispatch:
+    inputs:
+      number:
+        description: The pull request to ask about
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  signal:
+    name: Signal
+    # An edited or deleted comment counts when it mentioned the bot
+    # before: an approval may have been taken back.
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'workflow_run'
+          && github.event.workflow_run.event == 'pull_request')
+      || (github.event_name == 'issue_comment'
+          && github.event.issue.pull_request != null
+          && (contains(github.event.comment.body, '/assaybot')
+              || contains(github.event.changes.body.from, '/assaybot')))
+    # One at a time for a pull request, and none cut short: the last
+    # to start has read the most comments, and should be the last to
+    # set the status.
+    concurrency:
+      group: assaybot-${{ github.event.inputs.number || github.event.issue.number || github.event.workflow_run.pull_requests[0].number || github.event.workflow_run.head_sha }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      statuses: write
+    uses: ./.github/workflows/signal.yml
+    with:
+      number: ${{ format('{0}', github.event.inputs.number || github.event.issue.number || github.event.workflow_run.pull_requests[0].number || '') }}
+      # A pull request from a fork is not named in the event, and is
+      # found by its head.
+      head: ${{ github.event.workflow_run.head_sha || '' }}
+      assessment: assay.yml
+      version: 0.1.0.1
+      sha256: b192639c6a32421c795de065b9064f20c065408206f735f4b077d33fdf9b9b5e
+      command: make -f .assay/Makefile signal GATHERED=yes
