@@ -5,7 +5,10 @@
 # itself.
 #
 #   worklist  asks the Makefile what the assessment takes: which
-#             probes, on the change and on what it is compared with
+#             probes, on the change and on what it is compared with.
+#             First it hands the Makefile what a run on the default
+#             branch kept about the reference, so that those probes
+#             are not asked again (`make take`)
 #   probe     one machine for each report owed: `make probe`. Each
 #             hands on its .assay/runs/
 #   assess    is handed all of those, and runs no probe (GATHERED):
@@ -30,7 +33,15 @@
 #   the reports     written on other machines of this run, and handed
 #                   to the last as files. The receipt is the last
 #                   machine's word that these are the files it was
-#                   handed, under the names they came with
+#                   handed, under the names they came with.
+#                   A report about the reference may instead be one
+#                   that a run of this workflow kept when the
+#                   reference was pushed to the default branch: a run
+#                   a pull request can read and cannot write to. The
+#                   Makefile takes it only if it was made with the
+#                   same kit, on a machine image and toolchain of the
+#                   same name, and the probe had answered. The run's
+#                   summary says which were
 #   this file       on `pull_request`, GitHub runs the change's copy,
 #                   and the change's copy of assess.yml, so the pin
 #                   is the change's to edit too. The step that fetches
@@ -48,9 +59,11 @@
 # The subject is the head commit of the pull request, as it is on a
 # developer's machine, and not GitHub's merge commit: a dossier should
 # name a commit that will still be there to check it against. The
-# reference is where the change left the base branch. It is asked the
-# same questions on every run, with the change's kit: nothing is kept
-# from one run to the next but built dependencies.
+# reference is where the change left the base branch, and it is asked
+# the same questions, with the change's kit. It is asked in this run
+# unless the default branch's own run already asked exactly that (see
+# "the reports"). Nothing else is kept from one run to the next but
+# built dependencies, and nothing about the change itself ever is.
 
 name: Assay
 
@@ -69,12 +82,20 @@ concurrency:
 env:
   SUBJECT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
   BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+  # The toolchain the probes are given. Written once, because it is
+  # also part of the name of the environment a report was made in.
+  GHC_VERSION: '9.6.7'
+  CABAL_VERSION: '3.16'
 
 jobs:
   worklist:
     name: Say what the assessment takes
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # To read what another run kept.
+    permissions:
+      contents: read
+      actions: read
     outputs:
       worklist: ${{ steps.worklist.outputs.worklist }}
     steps:
@@ -83,6 +104,67 @@ jobs:
         with:
           ref: ${{ env.SUBJECT_SHA }}
           fetch-depth: 0
+
+      # The image GitHub gave this machine, and the toolchain asked
+      # for above. The probe job names its own the same way: keep the
+      # two steps alike. A machine that does not name its image gives
+      # no name, and then nothing is noted and nothing is taken.
+      - name: Name this environment
+        run: |
+          if [ -n "${ImageOS:-}" ] && [ -n "${ImageVersion:-}" ]; then
+            echo "ENVIRONMENT=$ImageOS-$ImageVersion-ghc$GHC_VERSION-cabal$CABAL_VERSION" >> "$GITHUB_ENV"
+          fi
+
+      # What the change is compared with was itself assessed when it
+      # was pushed to the default branch, and that run kept its
+      # reports. Only such a run is looked for: one started by a push
+      # to that branch, which no pull request can start or add to.
+      # Which of its reports are fit to take is the Makefile's to say.
+      # Anything that goes wrong here leaves the probes owed, as they
+      # were before this step existed.
+      - name: Take what the default branch's run kept about the reference
+        if: ${{ env.ENVIRONMENT != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          against=$(make -f .assay/Makefile worklist BASE="$BASE_SHA" | jq -r '.against[]')
+          for commit in $against; do
+            gh api -X GET "repos/$REPOSITORY/actions/workflows/assay.yml/runs" \
+              -f head_sha="$commit" -f event=push -f branch="$BRANCH" -f status=completed -F per_page=20 \
+              > "$RUNNER_TEMP/runs.json" \
+              || { echo "::notice::could not ask for the runs that assessed $commit"; continue; }
+            run=$(jq -r '[.workflow_runs[] | select(.conclusion != "cancelled") | .id] | first // empty' \
+              "$RUNNER_TEMP/runs.json")
+            [ -n "$run" ] \
+              || { echo "no finished run on $BRANCH assessed $commit, so it is asked here"; continue; }
+            kept=$RUNNER_TEMP/kept-$run
+            gh run download "$run" --repo "$REPOSITORY" --name assay-runs --dir "$kept" \
+              || { echo "::notice::run $run kept nothing that can still be read"; continue; }
+            make -f .assay/Makefile take FROM="$kept" BASE="$BASE_SHA" > "$RUNNER_TEMP/take.txt" \
+              || { echo "::notice::nothing could be taken from run $run"; continue; }
+            cat "$RUNNER_TEMP/take.txt"
+            if grep -q ': taken$' "$RUNNER_TEMP/take.txt"; then
+              {
+                echo "> **The collector notes: some reports about the reference were not made in this run.**"
+                echo "> They were kept by [run $run]($GITHUB_SERVER_URL/$REPOSITORY/actions/runs/$run), when \`$commit\` was pushed to \`$BRANCH\`,"
+                echo "> and were made with the same kit in an environment of the same name (\`$ENVIRONMENT\`):"
+                echo ">"
+                grep ': taken$' "$RUNNER_TEMP/take.txt" | sed 's/ about .*//; s/.*/> - `&`/'
+                echo
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+
+      # To the last machine, beside what the probes' machines hand on.
+      - name: Hand on what was taken
+        uses: actions/upload-artifact@v4
+        with:
+          name: assay-run-kept
+          path: .assay/runs/
+          include-hidden-files: true
+          if-no-files-found: ignore
 
       - name: Ask the collector
         id: worklist
@@ -121,15 +203,24 @@ jobs:
         id: haskell
         uses: haskell-actions/setup@v2
         with:
-          ghc-version: '9.6.7'
-          cabal-version: '3.16'
+          ghc-version: ${{ env.GHC_VERSION }}
+          cabal-version: ${{ env.CABAL_VERSION }}
 
       - name: Keep built dependencies between runs
         uses: actions/cache@v4
         with:
           path: ${{ steps.haskell.outputs.cabal-store }}
-          key: cabal-${{ runner.os }}-ghc-9.6.7-${{ hashFiles('assay.cabal', 'cabal.project.freeze') }}
-          restore-keys: cabal-${{ runner.os }}-ghc-9.6.7-
+          key: cabal-${{ runner.os }}-ghc-${{ env.GHC_VERSION }}-${{ hashFiles('assay.cabal', 'cabal.project.freeze') }}
+          restore-keys: cabal-${{ runner.os }}-ghc-${{ env.GHC_VERSION }}-
+
+      # As the worklist job names its own: keep the two alike. The
+      # Makefile notes it beside the report, which is what lets a
+      # later run take the report.
+      - name: Name this environment
+        run: |
+          if [ -n "${ImageOS:-}" ] && [ -n "${ImageVersion:-}" ]; then
+            echo "ENVIRONMENT=$ImageOS-$ImageVersion-ghc$GHC_VERSION-cabal$CABAL_VERSION" >> "$GITHUB_ENV"
+          fi
 
       - name: Run the probe
         run: |

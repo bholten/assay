@@ -22,6 +22,10 @@
 #                                       else, and print its report
 #   make -f .assay/Makefile worklist    say what an assessment would
 #                                       take, and run nothing (see below)
+#   make -f .assay/Makefile take FROM=<directory>
+#                                       take reports another run made
+#                                       about what the subject is
+#                                       compared with (see below)
 #   make -f .assay/Makefile pin         make policy.json list standard.json
 #                                       as it now stands (see `pin`)
 #   make -f .assay/Makefile clean       forget every run, kit and build
@@ -84,6 +88,19 @@
 # only has the receipt to write and Assay to ask. Neither goal needs
 # `assay` or `warden` where it runs.
 #
+# Nor need the reference be asked every time. What a subject is
+# compared with is nearly always a commit that was itself assessed
+# when it was accepted, and with the same kit unless the change edits
+# the kit. `take FROM=<directory>` lays in the reports such a run
+# kept, where FROM is its runs directory, and `worklist` then owes
+# only the rest. See `take` for which reports it will have: only one
+# that answered, with this kit, in an environment of the same name.
+# ENVIRONMENT is that name, and whoever runs this chooses it (a
+# machine's image and its toolchain, say). When it is set, each
+# report is written with a note of it beside it, in made-in/, which
+# is what lets a later run take the report. Left unset, nothing is
+# noted and nothing can be taken.
+#
 # That last one should say GATHERED=yes. Without it a probe that left
 # no report is run again here, which is right on one machine and
 # wrong on the one that only gathers: there, a report that did not
@@ -109,7 +126,7 @@ ifeq ($(strip $(BENCH)),)
 $(error BENCH is empty; it must name a directory outside this repository)
 endif
 
-.PHONY: dossier selection explain decision brief signal markdown retry probe worklist pin clean FORCE
+.PHONY: dossier selection explain decision brief signal markdown retry probe worklist take pin clean FORCE
 dossier:
 
 # Both files are this working tree's: pinning is an edit to the
@@ -126,8 +143,9 @@ clean:
 
 ifeq ($(filter clean pin,$(MAKECMDGOALS)),)
 
-# Running a probe and listing them ask nothing of Assay.
-ifneq ($(filter-out probe worklist,$(or $(MAKECMDGOALS),dossier)),)
+# Running a probe, listing them and taking reports ask nothing of
+# Assay.
+ifneq ($(filter-out probe worklist take,$(or $(MAKECMDGOALS),dossier)),)
 ifeq ($(shell command -v $(ASSAY)),)
 $(error cannot find '$(ASSAY)'; install one you trust, or pass ASSAY=/path/to/assay)
 endif
@@ -170,8 +188,8 @@ NO_REPORT := the probe wrote no report (logs/$$probe.log)
 endif
 
 # What the subject is set beside. Only the goals that compare ask,
-# and `worklist`, which lists what comparing would take.
-ifneq ($(filter selection explain decision brief signal markdown worklist,$(MAKECMDGOALS)),)
+# and `worklist` and `take`, which are about what comparing takes.
+ifneq ($(filter selection explain decision brief signal markdown worklist take,$(MAKECMDGOALS)),)
 ifeq ($(origin AGAINST),undefined)
 AGAINST := $(shell cd $(ROOT) && .assay/reference $(SUBJECT) $(BASE))
 else
@@ -259,15 +277,23 @@ $(RUN)/reports $(RUN)/logs:
 # A probe that wrote no report is run again whenever this is. `retry`
 # does the same for one that wrote `inconclusive`, or a report that
 # cannot be read.
+#
+# Where it was made is noted beside it when ENVIRONMENT says: see
+# `take`, which is what reads the note.
 $(RUN)/reports/%.json: | $(RUN)/reports $(RUN)/logs
 	@echo "probe: $* on $(SUBJECT)" >&2
-	@rm -f $@ $@.tmp
+	@rm -f $@ $@.tmp $(RUN)/made-in/$*
 	@cd $(ROOT) && .assay/bench $(SUBJECT) $(BENCH) \
 	    $(KITS)/$(KIT)/probes/$* $(SUBJECT) $@.tmp $(BENCH)/cache/$* \
 	    > $(RUN)/logs/$*.log 2>&1; \
 	status=$$?; \
 	if [ $$status -eq 75 ]; then cat $(RUN)/logs/$*.log >&2; exit 1; fi; \
-	if [ $$status -eq 0 ] && [ -f $@.tmp ]; then mv $@.tmp $@; fi; \
+	if [ $$status -eq 0 ] && [ -f $@.tmp ]; then \
+	  if [ -n "$$ENVIRONMENT" ]; then \
+	    mkdir -p $(RUN)/made-in && printf '%s\n' "$$ENVIRONMENT" > $(RUN)/made-in/$*; \
+	  fi; \
+	  mv $@.tmp $@; \
+	fi; \
 	rm -f $@.tmp
 
 # Asking again is for a probe that said nothing about the subject: a
@@ -327,6 +353,15 @@ worklist:
 	  done; \
 	done | jq -c -R -n -f $(HERE)/worklist.jq --arg subject '$(SUBJECT)' --arg kit '$(KIT)' \
 	    --arg against '$(strip $(AGAINST))' --arg probes '$(strip $(PROBES))'
+
+# Reports another run made, about what the subject is compared with
+# and never about the subject itself: see `take`. FROM is that run's
+# runs directory.
+take:
+	@test -n "$(FROM)" || { echo "assay: say where from: take FROM=<a runs directory>" >&2; exit 2; }
+	@for subject in $(AGAINST); do \
+	  $(HERE)/take "$(FROM)" $(RUNS) $$subject $(KIT) $(PROBES) || exit $$?; \
+	done
 
 # The receipt binds each report, by the digest of its bytes, to the
 # probe it is for. A subject nothing was gathered about still gets
