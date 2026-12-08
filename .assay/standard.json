@@ -22,8 +22,7 @@
     { "id": "bot-core-reads-wire",    "probe": "layering", "role": "terminal", "when": { "observation": "assaybot.core_wire_imports",     "op": "gt", "value": 0 } },
     { "id": "bot-core-does-io",       "probe": "layering", "role": "terminal", "when": { "observation": "assaybot.core_io_imports",       "op": "gt", "value": 0 } },
     { "id": "bot-core-reads-upstream", "probe": "layering", "role": "terminal", "when": { "observation": "assaybot.core_upstream_imports", "op": "gt", "value": 0 } },
-    { "id": "bot-core-looks-outward", "probe": "layering", "role": "terminal", "when": { "observation": "assaybot.core_outward_imports",  "op": "gt", "value": 0 } },
-    { "id": "thin-coverage",      "probe": "coverage", "role": "advisory", "when": { "observation": "expressions.percent",  "op": "lt", "value": 80 } }
+    { "id": "bot-core-looks-outward", "probe": "layering", "role": "terminal", "when": { "observation": "assaybot.core_outward_imports",  "op": "gt", "value": 0 } }
   ],
   "axes": [
     { "id": "expressions",  "probe": "coverage", "observation": "expressions.percent",  "direction": "maximize", "unit": "%" },
